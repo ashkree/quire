@@ -81,3 +81,8 @@ Typst 0.15.1 and `typst-as-lib 0.17.0` verified to parse JSON inputs via `#let c
 Passing data via `sys.inputs.cv_json` provides structured nested dictionaries and arrays, correctly interprets JSON `null` values as Typst `none`, and preserves special characters (including `#`, `$`, `%`, `&`, `*`, `_`, `\`, `<tag>`) without escaping or string interpolation (`INV-3`, `RENDER-2`). Tested across `full.json`, `minimal.json`, and `special-chars.json` fixtures.
 
 **D-019 Claude Code version and flags verified** (pending, PLAN T5.4)
+
+**D-020 PDF text extraction dev-dependency** (2026-11-16, accepted)
+`pdf-extract = "=0.12.1"` is chosen as the PDF text extraction library for verifying reading order in tests (`RENDER-9`, PLAN T2.5).
+Reason: `pdf-extract` extracts text directly from in-memory PDF byte buffers via `extract_text_from_mem`, requires no external C libraries or system binaries, and preserves document flow order accurately across headings, grids, and list items.
+

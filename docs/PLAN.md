@@ -58,7 +58,7 @@ The order is deliberate: core and CLI first, MCP and agent next, GUI last. The t
 - [x] **T2.4 Render API.** `render` and `render_preview` as RENDER-6 and RENDER-7, with fixed PDF timestamp and identifier.
   - Implements: RENDER-1, RENDER-5, RENDER-6, RENDER-7
   - Done when: rendering the same input twice gives the same bytes, and a golden SHA-256 per fixture is checked in CI on both operating systems.
-- [ ] **T2.5 Reading-order test.** Extract text from each fixture PDF (dev dependency chosen here, record it) and compare with the resolved CV's text order.
+- [x] **T2.5 Reading-order test.** Extract text from each fixture PDF (dev dependency chosen here, record it) and compare with the resolved CV's text order.
   - Implements: RENDER-9
   - Done when: the test passes for all fixtures and fails if two sections are swapped in the template.
 - [ ] **T2.6 `quire render`.** CLI from SPEC 11.
