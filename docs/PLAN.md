@@ -98,7 +98,7 @@ The order is deliberate: core and CLI first, MCP and agent next, GUI last. The t
 - [x] **T5.1 Applications CLI.** `quire app add` (paste via `--jd-file` only for now) and `quire app list`.
   - Implements: INTAKE-1, INTAKE-5, INTAKE-6, CLI-2
   - Done when: tests cover truncation and duplicate-URL warnings.
-- [ ] **T5.2 Settings.** `settings.toml` load and save with defaults and unknown-key preservation.
+- [x] **T5.2 Settings.** `settings.toml` load and save with defaults and unknown-key preservation.
   - Implements: SET section 14
   - Done when: a round-trip test keeps unknown keys.
 - [ ] **T5.3 Runner trait and fake runner.** `AgentRunner` as SPEC 10.1, and a fake agent binary in tests that can succeed, hang, crash, return malformed JSON, or return no `structured_output`.

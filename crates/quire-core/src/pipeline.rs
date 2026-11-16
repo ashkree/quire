@@ -27,13 +27,25 @@ fn sha256_hex(data: &[u8]) -> String {
     hash_bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Sanitize an export file name according to SET-2.
-///
-/// Replaces `/ \ : * ? " < > |` and ASCII control characters with `-`,
-/// and truncates to at most 150 characters while preserving the `.pdf` extension.
-pub fn sanitize_export_filename(full_name: &str, company: &str, role: &str) -> String {
-    let raw = format!("{full_name} - {company} - {role}");
-    let mut sanitized: String = raw
+/// Render and sanitize an export file name with a template (SET-1, SET-2).
+pub fn render_export_filename(
+    template: &str,
+    full_name: &str,
+    company: &str,
+    role: &str,
+) -> String {
+    let raw = template
+        .replace("{full_name}", full_name)
+        .replace("{company}", company)
+        .replace("{role}", role);
+
+    let (base, ext) = if raw.to_lowercase().ends_with(".pdf") {
+        (&raw[..raw.len() - 4], ".pdf")
+    } else {
+        (raw.as_str(), ".pdf")
+    };
+
+    let mut sanitized_base: String = base
         .chars()
         .map(|c| {
             if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() {
@@ -44,16 +56,27 @@ pub fn sanitize_export_filename(full_name: &str, company: &str, role: &str) -> S
         })
         .collect();
 
-    // Ensure total filename with ".pdf" is at most 150 characters
     const MAX_TOTAL: usize = 150;
-    const EXT: &str = ".pdf";
-    let max_base = MAX_TOTAL - EXT.len(); // 146
+    let max_base = MAX_TOTAL - ext.len();
 
-    if sanitized.chars().count() > max_base {
-        sanitized = sanitized.chars().take(max_base).collect();
+    if sanitized_base.chars().count() > max_base {
+        sanitized_base = sanitized_base.chars().take(max_base).collect();
     }
 
-    format!("{sanitized}{EXT}")
+    format!("{sanitized_base}{ext}")
+}
+
+/// Sanitize an export file name according to SET-2.
+///
+/// Replaces `/ \ : * ? " < > |` and ASCII control characters with `-`,
+/// and truncates to at most 150 characters while preserving the `.pdf` extension.
+pub fn sanitize_export_filename(full_name: &str, company: &str, role: &str) -> String {
+    render_export_filename(
+        "{full_name} - {company} - {role}.pdf",
+        full_name,
+        company,
+        role,
+    )
 }
 
 /// Input parameters for submitting a CV draft.
@@ -300,6 +323,17 @@ pub async fn finalise_artifact(
     artifact_id: &str,
     export_dir: Option<&Path>,
 ) -> Result<FinaliseResult, CoreError> {
+    finalise_artifact_with_export(pool, artifact_id, export_dir, None).await
+}
+
+/// Marks a draft artifact final, sets application status to drafted if it was new,
+/// and copies the PDF bytes to export_dir with a filename formatted according to `filename_template` (SPEC 11, SET-1, SET-2, INV-1, INV-5).
+pub async fn finalise_artifact_with_export(
+    pool: &SqlitePool,
+    artifact_id: &str,
+    export_dir: Option<&Path>,
+    filename_template: Option<&str>,
+) -> Result<FinaliseResult, CoreError> {
     // 1. Fetch artifact
     let artifact = get_artifact(pool, artifact_id)
         .await?
@@ -371,7 +405,10 @@ pub async fn finalise_artifact(
         .unwrap_or_else(|_| PathBuf::from("exports"));
     let target_dir = export_dir.unwrap_or(&default_export_dir);
 
-    let filename = sanitize_export_filename(&full_name, &app.company, &app.role);
+    let filename = match filename_template {
+        Some(tmpl) => render_export_filename(tmpl, &full_name, &app.company, &app.role),
+        None => sanitize_export_filename(&full_name, &app.company, &app.role),
+    };
     let dest_path = target_dir.join(&filename);
 
     let (exported_path, export_warning) = match std::fs::create_dir_all(target_dir) {

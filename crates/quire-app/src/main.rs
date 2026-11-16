@@ -451,7 +451,18 @@ async fn run_finalise(artifact_id: String) -> ExitCode {
         }
     };
 
-    match quire_core::finalise_artifact(&pool, &artifact_id, None).await {
+    let settings = quire_core::Settings::load(&paths).unwrap_or_default();
+    let export_dir = settings.export_dir(&paths);
+    let filename_template = &settings.export.filename;
+
+    match quire_core::finalise_artifact_with_export(
+        &pool,
+        &artifact_id,
+        Some(&export_dir),
+        Some(filename_template),
+    )
+    .await
+    {
         Ok(res) => {
             println!(
                 "Finalised artifact {} for application {}",
