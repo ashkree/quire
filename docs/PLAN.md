@@ -15,10 +15,10 @@ The order is deliberate: core and CLI first, MCP and agent next, GUI last. The t
 
 ## M0 — Scaffold
 
-- [ ] **T0.1 Workspace.** Create the four crates from SPEC 4.1 with the dependency rule enforced (no forbidden edges). Add `rust-toolchain.toml` pinned to a stable release.
+- [x] **T0.1 Workspace.** Create the four crates from SPEC 4.1 with the dependency rule enforced (no forbidden edges). Add `rust-toolchain.toml` pinned to a stable release.
   - Implements: INV-6
   - Done when: `cargo build --workspace` passes; `cargo tree -p quire-core` shows no Dioxus, rmcp, or tokio process crates.
-- [ ] **T0.2 Pin dependencies.** Add exact versions (`=x.y.z`) for dioxus (0.7 series), rmcp, typst-as-lib and the Typst crates it uses, sqlx (sqlite, runtime-tokio, migrate), serde, serde_json, toml, uuid (v7), thiserror, anyhow, tracing, directories, tokio. Record every version in `DECISIONS.md` D-016.
+- [x] **T0.2 Pin dependencies.** Add exact versions (`=x.y.z`) for dioxus (0.7 series), rmcp, typst-as-lib and the Typst crates it uses, sqlx (sqlite, runtime-tokio, migrate), serde, serde_json, toml, uuid (v7), thiserror, anyhow, tracing, directories, tokio. Record every version in `DECISIONS.md` D-016.
   - Done when: `Cargo.lock` is committed and D-016 lists every pinned crate.
 - [ ] **T0.3 CI.** GitHub Actions on `ubuntu-latest` and `macos-latest`: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, with `SQLX_OFFLINE=true`.
   - Implements: NFR-4

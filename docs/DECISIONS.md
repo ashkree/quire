@@ -51,8 +51,26 @@ Reason: highlight order is the agent's relevance ranking; entry order follows CV
 **D-015 `--bare` is off by default** (2026-11-16, accepted)
 `--bare` requires an API key and ignores subscription login. Runs instead use an empty temporary directory and `--strict-mcp-config`. Users with an API key can turn `agent.use_bare` on.
 
-**D-016 Pinned dependency versions** (pending, PLAN T0.2)
-Known at planning time: Dioxus 0.7.9 stable (0.8 is in alpha with breaking changes), rmcp 3.x, typst-as-lib 0.15.x. Fill in exact versions at T0.2.
+**D-016 Pinned dependency versions** (2026-11-16, accepted)
+All external workspace dependencies are pinned to exact versions (`=x.y.z`) in root `Cargo.toml`:
+- `dioxus = "=0.7.10"` (GUI desktop, `quire-app` only)
+- `rmcp = "=3.10.0"` (MCP server, `quire-mcp` only)
+- `typst-as-lib = "=0.17.0"` (embedded Typst engine)
+- `typst = "=0.15.1"`, `typst-pdf = "=0.15.1"`, `typst-render = "=0.15.1"`
+- `sqlx = "=0.9.0"` (SQLite async pool, migrations)
+- `tokio = "=1.54.1"`, `tokio-util = "=0.7.20"`
+- `serde = "=1.0.229"`, `serde_json = "=1.0.154"`
+- `toml = "=1.2.1"`, `toml_edit = "=0.25.19"`
+- `uuid = "=1.29.2"`
+- `thiserror = "=2.0.21"`, `anyhow = "=1.0.104"`
+- `tracing = "=0.1.44"`, `tracing-subscriber = "=0.3.23"`, `tracing-appender = "=0.2.5"`
+- `directories = "=6.0.0"`
+- `clap = "=4.6.7"`
+- `sha2 = "=0.11.1"`
+- `jsonschema = "=0.61.2"`
+- `reqwest = "=0.13.5"`, `readability = "=0.3.0"`
+- Dev-dependencies: `pdf-extract = "=0.12.1"`, `proptest = "=1.12.0"`, `tempfile = "=3.20.0"`.
+Reason: Guarantees deterministic compilation and reproducible behavior across environments, with `Cargo.lock` tracked.
 
 **D-017 Embedded fonts** (pending, PLAN T2.1)
 

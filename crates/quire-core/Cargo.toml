@@ -1,0 +1,30 @@
+[package]
+name = "quire-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+directories = { workspace = true }
+jsonschema = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+sqlx = { workspace = true, features = ["sqlite", "runtime-tokio", "migrate"] }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["sync"] }
+toml = { workspace = true }
+toml_edit = { workspace = true }
+tracing = { workspace = true }
+typst = { workspace = true }
+typst-as-lib = { workspace = true }
+typst-pdf = { workspace = true }
+typst-render = { workspace = true }
+uuid = { workspace = true, features = ["v7", "serde"] }
+
+[dev-dependencies]
+pdf-extract = { workspace = true }
+proptest = { workspace = true }
+tempfile = { workspace = true }

@@ -1,0 +1,52 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/quire-core",
+    "crates/quire-mcp",
+    "crates/quire-agent",
+    "crates/quire-app",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.96.0"
+license = "MIT OR Apache-2.0"
+authors = ["Quire Contributors"]
+
+[workspace.dependencies]
+# Workspace crates
+quire-core = { path = "crates/quire-core" }
+quire-mcp = { path = "crates/quire-mcp" }
+quire-agent = { path = "crates/quire-agent" }
+quire-app = { path = "crates/quire-app" }
+
+# Pinned external dependencies (D-016)
+dioxus = { version = "=0.7.10" }
+rmcp = { version = "=3.10.0" }
+typst-as-lib = "=0.17.0"
+typst = "=0.15.1"
+typst-pdf = "=0.15.1"
+typst-render = "=0.15.1"
+sqlx = { version = "=0.9.0", default-features = false }
+tokio = { version = "=1.54.1" }
+tokio-util = "=0.7.20"
+serde = { version = "=1.0.229" }
+serde_json = "=1.0.154"
+toml = "=1.2.1"
+toml_edit = "=0.25.19"
+uuid = { version = "=1.29.2" }
+thiserror = "=2.0.21"
+anyhow = "=1.0.104"
+tracing = "=0.1.44"
+tracing-subscriber = "=0.3.23"
+tracing-appender = "=0.2.5"
+directories = "=6.0.0"
+clap = { version = "=4.6.7" }
+sha2 = "=0.11.1"
+jsonschema = "=0.61.2"
+reqwest = { version = "=0.13.5", default-features = false }
+readability = { version = "=0.3.0", default-features = false }
+pdf-extract = "=0.12.1"
+proptest = "=1.12.0"
+tempfile = "=3.20.0"
