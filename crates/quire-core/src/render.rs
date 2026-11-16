@@ -10,6 +10,7 @@ use typst::syntax::{ast, DiagSpanKind, Source, SpanKind, SyntaxKind, SyntaxNode}
 use typst_as_lib::{TypstAsLibError, TypstEngine, TypstTemplateEngineBuilder};
 use typst_layout::PagedDocument;
 use typst_pdf::{PdfOptions, Timestamp};
+use typst_render::{render as typst_render_page, RenderOptions};
 
 // ---------------------------------------------------------------------------
 // Embedded Fonts (INV-7, RENDER-4, D-017)
@@ -292,6 +293,93 @@ pub fn validate_template(source_text: &str) -> Result<(), RenderError> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Render API (RENDER-1, RENDER-5, RENDER-6, RENDER-7)
+// ---------------------------------------------------------------------------
+
+/// Compile a template and resolved CV into a `PagedDocument`.
+fn compile_cv(
+    template: &str,
+    cv: &crate::resolve::ResolvedCv,
+) -> Result<(PagedDocument, Vec<SourceDiagnostic>), RenderError> {
+    let cv_json = serde_json::to_string(cv).map_err(|e| RenderError {
+        message: format!("failed to serialize resolved CV: {e}"),
+        diagnostics: vec![],
+    })?;
+
+    let engine = engine_builder().main_file(template).build();
+
+    let mut inputs = Dict::new();
+    inputs.insert("cv_json".into(), cv_json.into_value());
+
+    let warned = engine.compile_with_input::<_, PagedDocument>(inputs);
+    match warned.output {
+        Ok(doc) => Ok((doc, warned.warnings.to_vec())),
+        Err(err) => {
+            let diags = match err {
+                TypstAsLibError::TypstSource(src_diags) => src_diags
+                    .iter()
+                    .map(|d| map_diagnostic(d, template))
+                    .collect(),
+                other => vec![RenderDiagnostic {
+                    message: other.to_string(),
+                    line: None,
+                    column: None,
+                }],
+            };
+            Err(RenderError {
+                message: "failed to compile document".to_string(),
+                diagnostics: diags,
+            })
+        }
+    }
+}
+
+/// Render a resolved CV using a Typst template to a deterministic PDF (RENDER-1, RENDER-5, RENDER-6).
+pub fn render(
+    template: &str,
+    cv: &crate::resolve::ResolvedCv,
+) -> Result<RenderOutput, RenderError> {
+    let (doc, compiler_warnings) = compile_cv(template, cv)?;
+    let page_count = doc.pages().len() as u32;
+    let warnings = collect_warnings(&compiler_warnings, Some(&doc));
+
+    let pdf = typst_pdf::pdf(&doc, &deterministic_pdf_options()).map_err(|e| RenderError {
+        message: format!("failed to export PDF: {e:?}"),
+        diagnostics: vec![],
+    })?;
+
+    Ok(RenderOutput {
+        pdf,
+        page_count,
+        warnings,
+    })
+}
+
+/// Render 2x scale PNG preview images for each page of the resolved CV (RENDER-7).
+pub fn render_preview(
+    template: &str,
+    cv: &crate::resolve::ResolvedCv,
+) -> Result<Vec<Vec<u8>>, RenderError> {
+    let (doc, _) = compile_cv(template, cv)?;
+    let mut pngs = Vec::with_capacity(doc.pages().len());
+
+    for page in doc.pages() {
+        let opts = RenderOptions {
+            pixel_per_pt: 2.0.into(),
+            ..Default::default()
+        };
+        let pixmap = typst_render_page(page, &opts);
+        let png_bytes = pixmap.encode_png().map_err(|e| RenderError {
+            message: format!("failed to encode preview PNG: {e}"),
+            diagnostics: vec![],
+        })?;
+        pngs.push(png_bytes);
+    }
+
+    Ok(pngs)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -436,5 +524,94 @@ mod tests {
             warnings.is_empty(),
             "special-chars.json must render literally with zero missing glyphs or warnings, got: {warnings:?}"
         );
+    }
+
+    #[test]
+    fn test_render_api_golden_and_deterministic_render_5_6_7() {
+        use sha2::{Digest, Sha256};
+
+        let default_typ = include_str!("../../../assets/templates/default.typ");
+        let golden_dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden");
+        if !golden_dir.exists() {
+            std::fs::create_dir_all(&golden_dir).expect("create golden dir");
+        }
+
+        let fixtures = [
+            (
+                "full",
+                include_str!("../../../tests/fixtures/resolved/full.json"),
+            ),
+            (
+                "minimal",
+                include_str!("../../../tests/fixtures/resolved/minimal.json"),
+            ),
+            (
+                "special-chars",
+                include_str!("../../../tests/fixtures/resolved/special-chars.json"),
+            ),
+        ];
+
+        let update_golden = std::env::var("QUIRE_UPDATE_GOLDEN").as_deref() == Ok("1");
+
+        for (name, json_str) in fixtures {
+            let cv: crate::resolve::ResolvedCv =
+                serde_json::from_str(json_str).expect("deserialize resolved CV fixture");
+
+            // RENDER-6: render
+            let out1 = render(default_typ, &cv).expect("render out1");
+            let out2 = render(default_typ, &cv).expect("render out2");
+
+            // RENDER-5: determinism
+            assert_eq!(
+                out1.pdf, out2.pdf,
+                "PDF rendering must be byte-identical across runs"
+            );
+            assert_eq!(out1.page_count, out2.page_count);
+            assert_eq!(out1.warnings, out2.warnings);
+            assert!(!out1.pdf.is_empty());
+            assert_eq!(&out1.pdf[0..4], b"%PDF");
+
+            // RENDER-7: render_preview (2x scale PNGs)
+            let preview1 = render_preview(default_typ, &cv).expect("preview 1");
+            let preview2 = render_preview(default_typ, &cv).expect("preview 2");
+            assert_eq!(
+                preview1, preview2,
+                "Preview PNG rendering must be byte-identical"
+            );
+            assert_eq!(preview1.len(), out1.page_count as usize);
+            for png in &preview1 {
+                assert_eq!(
+                    &png[0..8],
+                    b"\x89PNG\r\n\x1a\n",
+                    "preview must be valid PNG format"
+                );
+            }
+
+            // Calculate SHA-256
+            let mut hasher = Sha256::new();
+            hasher.update(&out1.pdf);
+            let hash_bytes = hasher.finalize();
+            let hash_hex = format!(
+                "{}\n",
+                hash_bytes
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
+            );
+
+            let golden_file = golden_dir.join(format!("{name}.pdf.sha256"));
+            if update_golden || !golden_file.exists() {
+                std::fs::write(&golden_file, &hash_hex).expect("write golden hash");
+            } else {
+                let expected_hash =
+                    std::fs::read_to_string(&golden_file).expect("read golden hash");
+                assert_eq!(
+                    hash_hex.trim(),
+                    expected_hash.trim(),
+                    "PDF hash mismatch for fixture '{name}' (RENDER-5). Use QUIRE_UPDATE_GOLDEN=1 to update."
+                );
+            }
+        }
     }
 }
