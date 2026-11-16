@@ -235,10 +235,10 @@ async fn run_render(
         }
     }
 
-    // Load template source
-    let template_source = if let Some(name) = template_name {
+    // Load template source and page target
+    let (template_source, page_target) = if let Some(name) = template_name {
         match get_template_by_name(&pool, &name).await {
-            Ok(Some(tmpl)) => tmpl.typst_source,
+            Ok(Some(tmpl)) => (tmpl.typst_source, tmpl.page_target),
             Ok(None) => {
                 eprintln!("Template '{}' not found", name);
                 return ExitCode::from(1);
@@ -250,8 +250,8 @@ async fn run_render(
         }
     } else {
         match get_default_template(&pool).await {
-            Ok(Some(tmpl)) => tmpl.typst_source,
-            Ok(None) => DEFAULT_TEMPLATE.to_string(),
+            Ok(Some(tmpl)) => (tmpl.typst_source, tmpl.page_target),
+            Ok(None) => (DEFAULT_TEMPLATE.to_string(), 1),
             Err(err) => {
                 eprintln!("Internal error retrieving default template: {}", err);
                 return ExitCode::from(2);
@@ -265,6 +265,20 @@ async fn run_render(
         Err(err) => {
             eprintln!("Internal error loading vault snapshot: {}", err);
             return ExitCode::from(2);
+        }
+    };
+
+    // Run selection validation (VAL-1 to VAL-5, VAL-7)
+    let mut warnings = match quire_core::validate(&selection, &snapshot) {
+        Ok(w) => w,
+        Err(errs) => {
+            for err in &errs {
+                eprintln!(
+                    "Validation error [{}]: {} ({})",
+                    err.code, err.message, err.path
+                );
+            }
+            return ExitCode::from(1);
         }
     };
 
@@ -283,8 +297,21 @@ async fn run_render(
         }
     };
 
-    // Print any render warnings to stderr (CLI-1)
-    for w in &output.warnings {
+    warnings.extend(output.warnings);
+
+    // VAL-6: Check page count against template target
+    if output.page_count > page_target as u32 {
+        warnings.push(quire_core::Warning {
+            code: "OVER_PAGE_TARGET".to_string(),
+            message: format!(
+                "Rendered CV has {} pages, exceeding template page target of {}",
+                output.page_count, page_target
+            ),
+        });
+    }
+
+    // Print all warnings to stderr (CLI-1)
+    for w in &warnings {
         eprintln!("Warning [{}]: {}", w.code, w.message);
     }
 

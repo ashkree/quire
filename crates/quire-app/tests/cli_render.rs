@@ -39,6 +39,20 @@ async fn test_cli_render_success() {
     .await
     .expect("insert application must succeed");
 
+    // Align skill IDs with selection fixture
+    sqlx::query(
+        "UPDATE skills SET id = '019335a0-3000-7000-8000-000000000001' WHERE name = 'Rust'",
+    )
+    .execute(&pool)
+    .await
+    .expect("update skill rust");
+    sqlx::query(
+        "UPDATE skills SET id = '019335a0-3000-7000-8000-000000000002' WHERE name = 'SQLite'",
+    )
+    .execute(&pool)
+    .await
+    .expect("update skill sqlite");
+
     // 3. Run quire render
     let render_output = Command::new(env!("CARGO_BIN_EXE_quire"))
         .env("QUIRE_DATA_DIR", data_dir.path())

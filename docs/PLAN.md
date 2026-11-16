@@ -72,7 +72,7 @@ The order is deliberate: core and CLI first, MCP and agent next, GUI last. The t
 - [x] **T3.2 Validation.** `validate` as SPEC 7.2. Messages written for an agent to act on.
   - Implements: VAL-2 to VAL-5, VAL-7
   - Done when: every rule has a passing and a failing test, and VAL-5 has property tests (random selections never pass a number absent from the vault without a warning).
-- [ ] **T3.3 Draft pipeline.** One function used by both MCP and agent runs: validate, resolve, render, VAL-6, insert draft with the next version, in one transaction. Includes the MCP-10 duplicate check.
+- [x] **T3.3 Draft pipeline.** One function used by both MCP and agent runs: validate, resolve, render, VAL-6, insert draft with the next version, in one transaction. Includes the MCP-10 duplicate check.
   - Implements: VAL-6, MCP-9, MCP-10, INV-2
   - Done when: a render error inserts nothing; an identical resubmission returns the existing draft.
 - [ ] **T3.4 Finalise and export.** `quire finalise` and `quire artifact export`, with the export copy from SET-1 and SET-2.

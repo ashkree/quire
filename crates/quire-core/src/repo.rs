@@ -1041,6 +1041,52 @@ pub async fn get_application(
     .map_err(CoreError::Database)
 }
 
+pub async fn create_application(
+    pool: &SqlitePool,
+    company: &str,
+    role: &str,
+    jd_text: &str,
+    source_url: Option<&str>,
+) -> Result<crate::models::Application, CoreError> {
+    let id = crate::models::new_id();
+    let now = crate::models::now_rfc3339();
+    sqlx::query(
+        "INSERT INTO applications (id, company, role, source_url, jd_text, jd_fetched_at, status, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, NULL, 'new', ?, ?)",
+    )
+    .bind(&id)
+    .bind(company)
+    .bind(role)
+    .bind(source_url)
+    .bind(jd_text)
+    .bind(&now)
+    .bind(&now)
+    .execute(pool)
+    .await
+    .map_err(CoreError::Database)?;
+
+    get_application(pool, &id)
+        .await?
+        .ok_or_else(|| CoreError::NotFound(format!("application '{id}'")))
+}
+
+pub async fn get_artifact(
+    pool: &SqlitePool,
+    id: &str,
+) -> Result<Option<crate::models::Artifact>, CoreError> {
+    sqlx::query_as::<_, crate::models::Artifact>(
+        "SELECT id, application_id, version, state, selection_json, resolved_json, \
+         template_id, template_source, template_sha256, typst_version, quire_version, \
+         pdf_bytes, pdf_sha256, page_count, warnings_json, email_subject, email_body, \
+         created_by, run_id, created_at, finalised_at \
+         FROM artifacts WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+    .map_err(CoreError::Database)
+}
+
 // ---------------------------------------------------------------------------
 // DB-6 Helpers: Reference Checks against artifacts.selection_json
 // ---------------------------------------------------------------------------
