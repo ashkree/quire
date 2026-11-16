@@ -118,6 +118,7 @@ async fn test_mcp_server_skeleton_and_read_tools_protocol() {
     assert!(tool_names.contains(&"list_tags"));
     assert!(tool_names.contains(&"get_vault"));
     assert!(tool_names.contains(&"get_application"));
+    assert!(tool_names.contains(&"submit_draft"));
 
     // 7. Call get_profile (MCP-5a)
     let profile_req = serde_json::json!({
@@ -252,6 +253,225 @@ async fn test_mcp_server_skeleton_and_read_tools_protocol() {
     assert_eq!(resp7["result"]["isError"], true);
     let err_content = &resp7["result"]["structuredContent"];
     assert_eq!(err_content["code"], "NOT_FOUND");
+
+    // 12. Call submit_draft (MCP-6, MCP-9) - success
+    let sel_fixture = repo_root.join("tests/fixtures/selection/full.json");
+    let sel_str = std::fs::read_to_string(sel_fixture).expect("read selection fixture");
+    let mut sel_val: serde_json::Value = serde_json::from_str(&sel_str).unwrap();
+
+    // Query DB for skill IDs to match full.toml import
+    let pool2 = quire_core::init_pool(&paths).await.expect("init pool 2");
+    let skills = quire_core::list_skills(&pool2).await.unwrap();
+    let skill_ids_val: Vec<serde_json::Value> = skills
+        .iter()
+        .map(|s| serde_json::Value::String(s.id.clone()))
+        .collect();
+    sel_val["skill_ids"] = serde_json::Value::Array(skill_ids_val);
+
+    let submit_req = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 8,
+        "method": "tools/call",
+        "params": {
+            "name": "submit_draft",
+            "arguments": {
+                "application_id": app.id,
+                "selection": sel_val
+            }
+        }
+    });
+    stdin
+        .write_all(format!("{}\n", submit_req).as_bytes())
+        .await
+        .unwrap();
+    stdin.flush().await.unwrap();
+
+    let line8 = reader.next_line().await.unwrap().expect("line8 exists");
+    let resp8: serde_json::Value = serde_json::from_str(&line8).expect("valid JSON-RPC line 8");
+    assert_eq!(resp8["id"], 8);
+    assert_eq!(resp8["result"]["isError"], false);
+    let draft_res = &resp8["result"]["structuredContent"];
+    assert_eq!(draft_res["version"], 1);
+    assert_eq!(draft_res["page_count"], 1);
+    let artifact_id = draft_res["artifact_id"].as_str().unwrap().to_string();
+
+    // 13. Call submit_draft again with identical selection (MCP-10) - reused existing
+    let dupe_req = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 9,
+        "method": "tools/call",
+        "params": {
+            "name": "submit_draft",
+            "arguments": {
+                "application_id": app.id,
+                "selection": sel_val
+            }
+        }
+    });
+    stdin
+        .write_all(format!("{}\n", dupe_req).as_bytes())
+        .await
+        .unwrap();
+    stdin.flush().await.unwrap();
+
+    let line9 = reader.next_line().await.unwrap().expect("line9 exists");
+    let resp9: serde_json::Value = serde_json::from_str(&line9).expect("valid JSON-RPC line 9");
+    assert_eq!(resp9["id"], 9);
+    assert_eq!(resp9["result"]["isError"], false);
+    let dupe_res = &resp9["result"]["structuredContent"];
+    assert_eq!(dupe_res["version"], 1);
+    assert_eq!(dupe_res["artifact_id"], artifact_id);
+
+    // 14. Validation error: SCHEMA (VAL-1)
+    let mut bad_schema = sel_val.clone();
+    bad_schema["unknown_extra_property"] = serde_json::json!(123);
+    let schema_err_req = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 10,
+        "method": "tools/call",
+        "params": {
+            "name": "submit_draft",
+            "arguments": {
+                "application_id": app.id,
+                "selection": bad_schema
+            }
+        }
+    });
+    stdin
+        .write_all(format!("{}\n", schema_err_req).as_bytes())
+        .await
+        .unwrap();
+    stdin.flush().await.unwrap();
+
+    let line10 = reader.next_line().await.unwrap().expect("line10 exists");
+    let resp10: serde_json::Value = serde_json::from_str(&line10).expect("valid JSON-RPC line 10");
+    assert_eq!(resp10["id"], 10);
+    assert_eq!(resp10["result"]["isError"], true);
+    assert_eq!(resp10["result"]["structuredContent"]["code"], "SCHEMA");
+
+    // 15. Validation error: UNKNOWN_ID (VAL-2)
+    let mut bad_id = sel_val.clone();
+    bad_id["skill_ids"] = serde_json::json!(["01930000-0000-7000-8000-000000000000"]);
+    let id_err_req = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 11,
+        "method": "tools/call",
+        "params": {
+            "name": "submit_draft",
+            "arguments": {
+                "application_id": app.id,
+                "selection": bad_id
+            }
+        }
+    });
+    stdin
+        .write_all(format!("{}\n", id_err_req).as_bytes())
+        .await
+        .unwrap();
+    stdin.flush().await.unwrap();
+
+    let line11 = reader.next_line().await.unwrap().expect("line11 exists");
+    let resp11: serde_json::Value = serde_json::from_str(&line11).expect("valid JSON-RPC line 11");
+    assert_eq!(resp11["id"], 11);
+    assert_eq!(resp11["result"]["isError"], true);
+    assert_eq!(resp11["result"]["structuredContent"]["code"], "UNKNOWN_ID");
+
+    // 16. Validation error: WRONG_ENTRY (VAL-3)
+    let mut bad_entry = sel_val.clone();
+    let hl_id = bad_entry["entries"][0]["highlight_ids"][0].clone();
+    bad_entry["entries"][0]["highlight_ids"] = serde_json::json!([]);
+    bad_entry["entries"][1]["highlight_ids"] = serde_json::json!([hl_id]);
+    let entry_err_req = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 12,
+        "method": "tools/call",
+        "params": {
+            "name": "submit_draft",
+            "arguments": {
+                "application_id": app.id,
+                "selection": bad_entry
+            }
+        }
+    });
+    stdin
+        .write_all(format!("{}\n", entry_err_req).as_bytes())
+        .await
+        .unwrap();
+    stdin.flush().await.unwrap();
+
+    let line12 = reader.next_line().await.unwrap().expect("line12 exists");
+    let resp12: serde_json::Value = serde_json::from_str(&line12).expect("valid JSON-RPC line 12");
+    assert_eq!(resp12["id"], 12);
+    assert_eq!(resp12["result"]["isError"], true);
+    assert_eq!(resp12["result"]["structuredContent"]["code"], "WRONG_ENTRY");
+
+    // 17. Validation error: DUPLICATE_ID (VAL-4)
+    let mut bad_dupe = sel_val.clone();
+    let first_skill = sel_val["skill_ids"][0].clone();
+    bad_dupe["skill_ids"] = serde_json::json!([first_skill.clone(), first_skill]);
+    let dupe_err_req = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 13,
+        "method": "tools/call",
+        "params": {
+            "name": "submit_draft",
+            "arguments": {
+                "application_id": app.id,
+                "selection": bad_dupe
+            }
+        }
+    });
+    stdin
+        .write_all(format!("{}\n", dupe_err_req).as_bytes())
+        .await
+        .unwrap();
+    stdin.flush().await.unwrap();
+
+    let line13 = reader.next_line().await.unwrap().expect("line13 exists");
+    let resp13: serde_json::Value = serde_json::from_str(&line13).expect("valid JSON-RPC line 13");
+    assert_eq!(resp13["id"], 13);
+    assert_eq!(resp13["result"]["isError"], true);
+    assert_eq!(
+        resp13["result"]["structuredContent"]["code"],
+        "DUPLICATE_ID"
+    );
+
+    // 18. Render error (MCP-9)
+    quire_core::sqlx::query(
+        "UPDATE templates SET typst_source = '#panic(\"render error\")' WHERE is_default = 1",
+    )
+    .execute(&pool2)
+    .await
+    .unwrap();
+
+    let mut diff_summary = sel_val.clone();
+    diff_summary["summary"] = serde_json::json!("A fresh summary to bypass identical cache.");
+    let render_err_req = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 14,
+        "method": "tools/call",
+        "params": {
+            "name": "submit_draft",
+            "arguments": {
+                "application_id": app.id,
+                "selection": diff_summary
+            }
+        }
+    });
+    stdin
+        .write_all(format!("{}\n", render_err_req).as_bytes())
+        .await
+        .unwrap();
+    stdin.flush().await.unwrap();
+
+    let line14 = reader.next_line().await.unwrap().expect("line14 exists");
+    let resp14: serde_json::Value = serde_json::from_str(&line14).expect("valid JSON-RPC line 14");
+    assert_eq!(resp14["id"], 14);
+    assert_eq!(resp14["result"]["isError"], true);
+    assert_eq!(
+        resp14["result"]["structuredContent"]["code"],
+        "RENDER_ERROR"
+    );
 
     drop(stdin);
     let _ = child.kill().await;

@@ -53,6 +53,15 @@ pub struct GetApplicationParams {
     pub application_id: String,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SubmitDraftParams {
+    /// The unique ID of the application
+    pub application_id: String,
+
+    /// The selection JSON matching SPEC 7.1
+    pub selection: serde_json::Value,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TagSummary {
     pub slug: String,
@@ -365,6 +374,70 @@ impl QuireMcpServer {
             Err(err) => tool_error("DATABASE_ERROR", err.to_string(), json!({})),
         }
     }
+
+    /// Submit a CV draft and outreach email for a job application (MCP-6, MCP-9, MCP-10, MCP-11).
+    #[tool(
+        name = "submit_draft",
+        description = "Submit a CV draft and outreach email for a job application"
+    )]
+    pub async fn submit_draft(&self, params: Parameters<SubmitDraftParams>) -> CallToolResult {
+        let app_id = params.0.application_id.trim();
+        if app_id.is_empty() {
+            return tool_error(
+                "INVALID_ARGUMENT",
+                "application_id cannot be empty",
+                json!({}),
+            );
+        }
+
+        let selection = match quire_core::parse_selection_from_value(&params.0.selection) {
+            Ok(s) => s,
+            Err(errs) => {
+                let first = &errs[0];
+                return tool_error(
+                    &first.code,
+                    &first.message,
+                    json!({ "path": first.path, "errors": errs }),
+                );
+            }
+        };
+
+        let input = quire_core::SubmitDraftInput {
+            application_id: app_id.to_string(),
+            selection,
+            template_id: None,
+            created_by: "mcp".to_string(),
+            run_id: None,
+        };
+
+        match quire_core::submit_draft(&self.pool, input).await {
+            Ok(res) => CallToolResult::structured(json!({
+                "artifact_id": res.artifact.id,
+                "version": res.artifact.version,
+                "page_count": res.artifact.page_count,
+                "warnings": res.warnings,
+            })),
+            Err(quire_core::PipelineError::Validation(errs)) => {
+                let first = &errs[0];
+                tool_error(
+                    &first.code,
+                    &first.message,
+                    json!({ "path": first.path, "errors": errs }),
+                )
+            }
+            Err(quire_core::PipelineError::Render(render_err)) => tool_error(
+                "RENDER_ERROR",
+                render_err.message,
+                json!({ "diagnostics": render_err.diagnostics }),
+            ),
+            Err(quire_core::PipelineError::ApplicationNotFound(id)) => tool_error(
+                "NOT_FOUND",
+                format!("Application '{}' not found", id),
+                json!({ "application_id": id }),
+            ),
+            Err(err) => tool_error("DATABASE_ERROR", err.to_string(), json!({})),
+        }
+    }
 }
 
 #[tool_handler(
@@ -582,5 +655,129 @@ mod tests {
         assert_eq!(res_not_found.is_error, Some(true));
         let s_err = res_not_found.structured_content.expect("content");
         assert_eq!(s_err["code"], "NOT_FOUND");
+    }
+
+    #[tokio::test]
+    async fn test_submit_draft_success_and_errors() {
+        let (_dir, pool, app) = setup_test_db().await;
+        let server = QuireMcpServer::new(pool.clone());
+
+        let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap();
+        let sel_str = std::fs::read_to_string(repo_root.join("tests/fixtures/selection/full.json"))
+            .expect("read full.json");
+        let mut sel_val: serde_json::Value = serde_json::from_str(&sel_str).unwrap();
+
+        // Update skill_ids to match DB
+        let db_skills = quire_core::list_skills(&pool).await.unwrap();
+        let db_skill_ids: Vec<serde_json::Value> = db_skills
+            .iter()
+            .map(|s| serde_json::Value::String(s.id.clone()))
+            .collect();
+        sel_val["skill_ids"] = serde_json::Value::Array(db_skill_ids);
+
+        // 1. Success (MCP-6, MCP-9)
+        let res_ok = server
+            .submit_draft(Parameters(SubmitDraftParams {
+                application_id: app.id.clone(),
+                selection: sel_val.clone(),
+            }))
+            .await;
+        assert_eq!(res_ok.is_error, Some(false));
+        let s_ok = res_ok.structured_content.expect("content");
+        assert_eq!(s_ok["version"], 1);
+        assert_eq!(s_ok["page_count"], 1);
+        assert!(s_ok["artifact_id"].is_string());
+
+        // 2. Idempotent duplicate returns same draft without incrementing version (MCP-10)
+        let res_dupe = server
+            .submit_draft(Parameters(SubmitDraftParams {
+                application_id: app.id.clone(),
+                selection: sel_val.clone(),
+            }))
+            .await;
+        assert_eq!(res_dupe.is_error, Some(false));
+        let s_dupe = res_dupe.structured_content.expect("content");
+        assert_eq!(s_dupe["version"], 1);
+        assert_eq!(s_dupe["artifact_id"], s_ok["artifact_id"]);
+
+        // 3. SCHEMA error (VAL-1)
+        let mut bad_schema_val = sel_val.clone();
+        bad_schema_val["unexpected_property"] = serde_json::json!("disallowed");
+        let res_schema = server
+            .submit_draft(Parameters(SubmitDraftParams {
+                application_id: app.id.clone(),
+                selection: bad_schema_val,
+            }))
+            .await;
+        assert_eq!(res_schema.is_error, Some(true));
+        let s_schema = res_schema.structured_content.expect("content");
+        assert_eq!(s_schema["code"], "SCHEMA");
+
+        // 4. UNKNOWN_ID error (VAL-2)
+        let mut bad_id_val = sel_val.clone();
+        bad_id_val["skill_ids"] = serde_json::json!(["01930000-0000-7000-8000-000000000000"]);
+        let res_unknown = server
+            .submit_draft(Parameters(SubmitDraftParams {
+                application_id: app.id.clone(),
+                selection: bad_id_val,
+            }))
+            .await;
+        assert_eq!(res_unknown.is_error, Some(true));
+        let s_unknown = res_unknown.structured_content.expect("content");
+        assert_eq!(s_unknown["code"], "UNKNOWN_ID");
+
+        // 5. WRONG_ENTRY error (VAL-3)
+        let mut bad_entry_val = sel_val.clone();
+        // Move highlight from experience to education entry without duplicating it
+        let hl_id = bad_entry_val["entries"][0]["highlight_ids"][0].clone();
+        bad_entry_val["entries"][0]["highlight_ids"] = serde_json::json!([]);
+        bad_entry_val["entries"][1]["highlight_ids"] = serde_json::json!([hl_id]);
+        let res_wrong = server
+            .submit_draft(Parameters(SubmitDraftParams {
+                application_id: app.id.clone(),
+                selection: bad_entry_val,
+            }))
+            .await;
+        assert_eq!(res_wrong.is_error, Some(true));
+        let s_wrong = res_wrong.structured_content.expect("content");
+        assert_eq!(s_wrong["code"], "WRONG_ENTRY");
+
+        // 6. DUPLICATE_ID error (VAL-4)
+        let mut bad_dupe_val = sel_val.clone();
+        let first_skill = sel_val["skill_ids"][0].clone();
+        bad_dupe_val["skill_ids"] = serde_json::json!([first_skill.clone(), first_skill]);
+        let res_dupe_id = server
+            .submit_draft(Parameters(SubmitDraftParams {
+                application_id: app.id.clone(),
+                selection: bad_dupe_val,
+            }))
+            .await;
+        assert_eq!(res_dupe_id.is_error, Some(true));
+        let s_dupe_id = res_dupe_id.structured_content.expect("content");
+        assert_eq!(s_dupe_id["code"], "DUPLICATE_ID");
+
+        // 7. Render error (MCP-9)
+        quire_core::sqlx::query(
+            "UPDATE templates SET typst_source = '#panic(\"render error\")' WHERE is_default = 1",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let mut diff_summary_val = sel_val.clone();
+        diff_summary_val["summary"] =
+            serde_json::json!("A different summary to avoid MCP-10 cache.");
+        let res_render = server
+            .submit_draft(Parameters(SubmitDraftParams {
+                application_id: app.id.clone(),
+                selection: diff_summary_val,
+            }))
+            .await;
+        assert_eq!(res_render.is_error, Some(true));
+        let s_render = res_render.structured_content.expect("content");
+        assert_eq!(s_render["code"], "RENDER_ERROR");
     }
 }
