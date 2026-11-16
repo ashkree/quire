@@ -5,6 +5,7 @@ pub mod error;
 pub mod models;
 pub mod paths;
 pub mod repo;
+pub mod snapshot;
 pub mod vault_toml;
 
 pub use db::{data_version, init_pool, seed_default_template, DEFAULT_TEMPLATE};
@@ -12,4 +13,5 @@ pub use error::CoreError;
 pub use models::*;
 pub use paths::QuirePaths;
 pub use repo::*;
+pub use snapshot::{EntryWithHighlights, SnapshotHighlight, VaultSnapshot};
 pub use vault_toml::*;
