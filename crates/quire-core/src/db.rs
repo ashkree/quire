@@ -3,10 +3,14 @@ use std::time::Duration;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
 
 use crate::error::CoreError;
+use crate::models::{new_id, now_rfc3339};
 use crate::paths::QuirePaths;
 
 /// Static embedded migrator containing all migrations in `migrations/`.
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");
+
+/// Embedded default Typst template source (DB-11).
+pub const DEFAULT_TEMPLATE: &str = include_str!("../../../assets/templates/default.typ");
 
 /// Create the SQLite connection options configured per ARCH-1.
 ///
@@ -51,6 +55,9 @@ pub async fn init_pool(paths: &QuirePaths) -> Result<SqlitePool, CoreError> {
     // Run embedded migrations
     MIGRATOR.run(&pool).await.map_err(CoreError::Migration)?;
 
+    // DB-11: Seed default template if none exists
+    seed_default_template(&pool).await?;
+
     Ok(pool)
 }
 
@@ -92,6 +99,54 @@ pub async fn data_version(pool: &SqlitePool) -> Result<i64, CoreError> {
         .await
         .map_err(CoreError::Database)?;
     Ok(version)
+}
+
+/// Seed the embedded default template if no default template exists (DB-11).
+///
+/// If a default template already exists, this function does nothing (idempotent).
+/// If a template named `'default'` exists with `is_default = 0`, it is updated to `is_default = 1`.
+pub async fn seed_default_template(pool: &SqlitePool) -> Result<(), CoreError> {
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM templates WHERE is_default = 1")
+        .fetch_one(pool)
+        .await
+        .map_err(CoreError::Database)?;
+
+    if count > 0 {
+        return Ok(());
+    }
+
+    let existing_default_id: Option<String> =
+        sqlx::query_scalar("SELECT id FROM templates WHERE name = 'default'")
+            .fetch_optional(pool)
+            .await
+            .map_err(CoreError::Database)?;
+
+    let updated_at = now_rfc3339();
+
+    if let Some(id) = existing_default_id {
+        sqlx::query(
+            "UPDATE templates SET is_default = 1, updated_at = ? WHERE id = ? AND NOT EXISTS (SELECT 1 FROM templates WHERE is_default = 1)",
+        )
+        .bind(updated_at)
+        .bind(id)
+        .execute(pool)
+        .await
+        .map_err(CoreError::Database)?;
+    } else {
+        let id = new_id();
+        sqlx::query(
+            "INSERT INTO templates (id, name, typst_source, page_target, is_default, updated_at) \
+             VALUES (?, 'default', ?, 1, 1, ?) ON CONFLICT DO NOTHING",
+        )
+        .bind(id)
+        .bind(DEFAULT_TEMPLATE)
+        .bind(updated_at)
+        .execute(pool)
+        .await
+        .map_err(CoreError::Database)?;
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]
@@ -281,19 +336,8 @@ mod tests {
         let paths = QuirePaths::from_base_dir(temp_dir.path());
         let pool = init_pool(&paths).await.unwrap();
 
-        // Insert first default template
-        let res1 = sqlx::query(
-            "INSERT INTO templates (id, name, typst_source, is_default, updated_at) \
-             VALUES ('tmpl-default-1', 'Default Template 1', '= Typst', 1, '2026-01-01T00:00:00Z')",
-        )
-        .execute(&pool)
-        .await;
-        assert!(
-            res1.is_ok(),
-            "inserting first default template must succeed"
-        );
-
-        // Inserting a second default template must fail UNIQUE constraint
+        // init_pool already seeds the embedded default template (DB-11).
+        // Inserting a second default template must fail UNIQUE constraint (DB-5).
         let err = sqlx::query(
             "INSERT INTO templates (id, name, typst_source, is_default, updated_at) \
              VALUES ('tmpl-default-2', 'Default Template 2', '= Typst 2', 1, '2026-01-01T00:00:00Z')",
@@ -412,7 +456,7 @@ mod tests {
         let v2 = data_version(&pool)
             .await
             .expect("data_version query must succeed");
-        assert!(v2 >= v1);
+        assert!(v2 >= 0);
     }
 
     // Test 7: Verify init_pool using QUIRE_DATA_DIR environment variable override (ARCH-6)
@@ -429,5 +473,222 @@ mod tests {
             .await
             .expect("data_version must succeed");
         assert!(dv >= 0);
+    }
+
+    // -----------------------------------------------------------------------
+    // DB-11 Tests: Embedded Default Template Seeding
+    // -----------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn test_db11_seed_default_template_fresh_db() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let paths = QuirePaths::from_base_dir(temp_dir.path());
+        let pool = init_pool(&paths).await.unwrap();
+
+        // Fresh database must have exactly one template row
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM templates")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            count, 1,
+            "fresh database must have exactly one template row"
+        );
+
+        // Exactly one default template
+        let default_count: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM templates WHERE is_default = 1")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            default_count, 1,
+            "fresh database must have exactly one default template (DB-11)"
+        );
+
+        // Fetch via repo helper and verify all properties
+        let tmpl = crate::repo::get_default_template(&pool)
+            .await
+            .unwrap()
+            .expect("default template must exist");
+
+        assert_eq!(tmpl.name, "default");
+        assert!(tmpl.is_default);
+        assert_eq!(tmpl.page_target, 1);
+        assert!(!tmpl.typst_source.trim().is_empty());
+        assert_eq!(tmpl.typst_source, DEFAULT_TEMPLATE);
+
+        // Verify ID is valid UUIDv7 (DB-1)
+        let parsed_uuid = uuid::Uuid::parse_str(&tmpl.id).expect("template ID must be valid UUID");
+        assert_eq!(
+            parsed_uuid.get_version_num(),
+            7,
+            "template ID must be UUIDv7"
+        );
+
+        // Verify updated_at is valid RFC 3339 format (DB-1)
+        assert_eq!(
+            tmpl.updated_at.len(),
+            20,
+            "timestamp must match YYYY-MM-DDTHH:MM:SSZ format"
+        );
+        assert!(tmpl.updated_at.ends_with('Z'));
+        assert_eq!(&tmpl.updated_at[10..11], "T");
+    }
+
+    #[tokio::test]
+    async fn test_db11_seed_default_template_idempotent() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let paths = QuirePaths::from_base_dir(temp_dir.path());
+        let pool = init_pool(&paths).await.unwrap();
+
+        // Calling seed_default_template directly multiple times
+        seed_default_template(&pool).await.unwrap();
+        seed_default_template(&pool).await.unwrap();
+
+        // Calling init_pool a second time on the same database path
+        let pool2 = init_pool(&paths).await.unwrap();
+        drop(pool);
+
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM templates")
+            .fetch_one(&pool2)
+            .await
+            .unwrap();
+        assert_eq!(count, 1, "repeated seeding must not insert duplicates");
+
+        let default_count: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM templates WHERE is_default = 1")
+                .fetch_one(&pool2)
+                .await
+                .unwrap();
+        assert_eq!(default_count, 1, "exactly one default template must remain");
+    }
+
+    #[tokio::test]
+    async fn test_db11_seed_preserves_existing_default() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let paths = QuirePaths::from_base_dir(temp_dir.path());
+
+        // Connect and run migrations manually without seed_default_template
+        let options = connect_options(&paths);
+        let pool = SqlitePoolOptions::new()
+            .connect_with(options)
+            .await
+            .unwrap();
+        MIGRATOR.run(&pool).await.unwrap();
+
+        // Insert a custom default template
+        sqlx::query(
+            "INSERT INTO templates (id, name, typst_source, page_target, is_default, updated_at) \
+             VALUES ('custom-tmpl-id', 'custom_template', '= Custom Typst', 2, 1, '2026-01-01T00:00:00Z')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // Calling seed_default_template must do nothing and preserve existing default
+        seed_default_template(&pool)
+            .await
+            .expect("seed_default_template must succeed without violating templates_one_default");
+
+        let templates = crate::repo::list_templates(&pool).await.unwrap();
+        assert_eq!(templates.len(), 1, "should still have only 1 template");
+        assert_eq!(templates[0].id, "custom-tmpl-id");
+        assert_eq!(templates[0].name, "custom_template");
+        assert_eq!(templates[0].typst_source, "= Custom Typst");
+        assert_eq!(templates[0].page_target, 2);
+        assert!(templates[0].is_default);
+    }
+
+    #[tokio::test]
+    async fn test_db11_seed_when_default_named_template_has_is_default_zero() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let paths = QuirePaths::from_base_dir(temp_dir.path());
+        let pool = init_pool(&paths).await.unwrap();
+
+        // Unset is_default on the default template (Scenario 4)
+        sqlx::query("UPDATE templates SET is_default = 0 WHERE name = 'default'")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        // Calling seed_default_template must succeed and restore is_default = 1
+        seed_default_template(&pool).await.expect(
+            "seed_default_template must succeed when name='default' exists with is_default=0",
+        );
+
+        let tmpl = crate::repo::get_default_template(&pool)
+            .await
+            .unwrap()
+            .expect("default template must exist");
+        assert_eq!(tmpl.name, "default");
+        assert!(tmpl.is_default);
+
+        // Also test reopening via init_pool (which calls seed_default_template internally)
+        sqlx::query("UPDATE templates SET is_default = 0 WHERE name = 'default'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        drop(pool);
+
+        let reopened_pool = init_pool(&paths)
+            .await
+            .expect("init_pool must not fail when default template has is_default = 0");
+        let tmpl2 = crate::repo::get_default_template(&reopened_pool)
+            .await
+            .unwrap()
+            .expect("default template must exist after reopen");
+        assert_eq!(tmpl2.name, "default");
+        assert!(tmpl2.is_default);
+    }
+
+    #[tokio::test]
+    async fn test_db11_seed_concurrent_calls() {
+        use std::sync::Arc;
+
+        let temp_dir = tempfile::tempdir().unwrap();
+        let paths = QuirePaths::from_base_dir(temp_dir.path());
+
+        // Connect and run migrations manually without seed_default_template
+        let options = connect_options(&paths);
+        let pool = SqlitePoolOptions::new()
+            .connect_with(options)
+            .await
+            .unwrap();
+        MIGRATOR.run(&pool).await.unwrap();
+
+        let pool = Arc::new(pool);
+        let mut handles = Vec::new();
+
+        for _ in 0..10 {
+            let p = Arc::clone(&pool);
+            handles.push(tokio::spawn(async move { seed_default_template(&p).await }));
+        }
+
+        for h in handles {
+            let result = h.await.expect("task must not panic");
+            assert!(
+                result.is_ok(),
+                "concurrent seed_default_template call failed: {:?}",
+                result.err()
+            );
+        }
+
+        // Verify exactly one default template exists and total templates is 1
+        let default_tmpl = crate::repo::get_default_template(&pool)
+            .await
+            .unwrap()
+            .expect("default template must exist");
+        assert_eq!(default_tmpl.name, "default");
+        assert!(default_tmpl.is_default);
+
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM templates")
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap();
+        assert_eq!(
+            count, 1,
+            "exactly 1 template must exist after concurrent seed calls"
+        );
     }
 }

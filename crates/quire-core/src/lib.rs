@@ -6,7 +6,7 @@ pub mod models;
 pub mod paths;
 pub mod repo;
 
-pub use db::{data_version, init_pool};
+pub use db::{data_version, init_pool, seed_default_template, DEFAULT_TEMPLATE};
 pub use error::CoreError;
 pub use models::*;
 pub use paths::QuirePaths;

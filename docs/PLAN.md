@@ -35,7 +35,7 @@ The order is deliberate: core and CLI first, MCP and agent next, GUI last. The t
 - [x] **T1.2 Models and repository.** Typed structs and CRUD for every vault table, with DB-1 ids and timestamps, DB-2 `updated_at`, DB-7 and DB-8 checks, and DB-9 slug normalisation. Commit `.sqlx/`.
   - Implements: DB-1, DB-2, DB-6, DB-7, DB-8, DB-9
   - Done when: each rule has a passing and a failing test.
-- [ ] **T1.3 Seed default template.** Embed `assets/templates/default.typ` (a placeholder is fine until T2.3) and insert it as default on a fresh database.
+- [x] **T1.3 Seed default template.** Embed `assets/templates/default.typ` (a placeholder is fine until T2.3) and insert it as default on a fresh database.
   - Implements: DB-11
   - Done when: a fresh database has exactly one default template.
 - [ ] **T1.4 TOML import and export.** Format from SPEC 6. Add `quire import` and `quire export`.

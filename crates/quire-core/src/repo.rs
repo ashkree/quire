@@ -6,7 +6,7 @@ use crate::error::CoreError;
 use crate::models::{
     new_id, normalize_slug, now_rfc3339, validate_month_range, Entry, EntryKind, EntryTag,
     Highlight, HighlightTag, NewEntry, NewHighlight, NewProfileLink, NewTag, Profile, ProfileInput,
-    ProfileLink, Skill, Tag,
+    ProfileLink, Skill, Tag, Template,
 };
 
 // ---------------------------------------------------------------------------
@@ -967,6 +967,44 @@ pub async fn delete_highlight_tag(
     }
 
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Template Repository (DB-5, DB-11)
+// ---------------------------------------------------------------------------
+
+/// Retrieve the default template if one exists (DB-5, DB-11).
+pub async fn get_default_template(pool: &SqlitePool) -> Result<Option<Template>, CoreError> {
+    sqlx::query_as::<_, Template>(
+        "SELECT id, name, typst_source, page_target, is_default, updated_at \
+         FROM templates WHERE is_default = 1",
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(CoreError::Database)
+}
+
+/// Retrieve a template by ID.
+pub async fn get_template(pool: &SqlitePool, id: &str) -> Result<Option<Template>, CoreError> {
+    sqlx::query_as::<_, Template>(
+        "SELECT id, name, typst_source, page_target, is_default, updated_at \
+         FROM templates WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+    .map_err(CoreError::Database)
+}
+
+/// List all templates ordered by name ascending.
+pub async fn list_templates(pool: &SqlitePool) -> Result<Vec<Template>, CoreError> {
+    sqlx::query_as::<_, Template>(
+        "SELECT id, name, typst_source, page_target, is_default, updated_at \
+         FROM templates ORDER BY name ASC",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(CoreError::Database)
 }
 
 // ---------------------------------------------------------------------------
@@ -2057,5 +2095,54 @@ mod tests {
 
         delete_highlight_tag(&pool, &hl.id, &tag.id).await.unwrap();
         assert!(list_highlight_tags(&pool, &hl.id).await.unwrap().is_empty());
+    }
+
+    // -----------------------------------------------------------------------
+    // DB-11 / Template Repository Tests
+    // -----------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn test_template_repository_helpers() {
+        let (_dir, pool) = setup_test_db().await;
+
+        // get_default_template returns seeded default template
+        let default_tmpl = get_default_template(&pool)
+            .await
+            .expect("get_default_template should succeed")
+            .expect("default template must be present");
+        assert_eq!(default_tmpl.name, "default");
+        assert!(default_tmpl.is_default);
+
+        // get_template by valid ID
+        let found = get_template(&pool, &default_tmpl.id)
+            .await
+            .expect("get_template should succeed")
+            .expect("template should be found by id");
+        assert_eq!(found, default_tmpl);
+
+        // get_template by non-existent ID
+        let not_found = get_template(&pool, "non-existent-id")
+            .await
+            .expect("get_template should succeed");
+        assert!(not_found.is_none());
+
+        // Insert a second, non-default template
+        sqlx::query(
+            "INSERT INTO templates (id, name, typst_source, page_target, is_default, updated_at) \
+             VALUES ('tmpl-alpha', 'alpha', '= Alpha', 1, 0, '2026-01-01T00:00:00Z')",
+        )
+        .execute(&pool)
+        .await
+        .expect("inserting template must succeed");
+
+        // list_templates returns both sorted by name ASC
+        let list = list_templates(&pool)
+            .await
+            .expect("list_templates must succeed");
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].name, "alpha");
+        assert!(!list[0].is_default);
+        assert_eq!(list[1].name, "default");
+        assert!(list[1].is_default);
     }
 }
