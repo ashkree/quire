@@ -24,6 +24,18 @@ pub enum CoreError {
     #[error("database schema version {found} is newer than max supported version {max_supported}; upgrade Quire to open this database (DB-10)")]
     NewerSchemaVersion { found: i64, max_supported: i64 },
 
+    /// Validation error for domain models or constraints (DB-7, DB-8, DB-9, etc.).
+    #[error("validation error: {0}")]
+    Validation(String),
+
+    /// Attempt to delete or modify an item referenced by an artifact (DB-6, VAULT-4).
+    #[error("item referenced by artifact: {0} (DB-6)")]
+    ReferencedByArtifact(String),
+
+    /// Entity not found in repository.
+    #[error("not found: {0}")]
+    NotFound(String),
+
     /// Underlying database error.
     #[error("database error: {0}")]
     Database(#[from] sqlx::Error),

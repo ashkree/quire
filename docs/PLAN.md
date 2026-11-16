@@ -32,7 +32,7 @@ The order is deliberate: core and CLI first, MCP and agent next, GUI last. The t
 - [x] **T1.1 Migration and connection.** `migrations/0001_init.sql` exactly as SPEC 5.2 and 5.3. Connection setup with the ARCH-1 pragmas. Refuse newer schemas.
   - Implements: ARCH-1, DB-3, DB-4, DB-5, DB-10, INV-8
   - Done when: tests prove that updating or deleting a final artifact fails, a second final per application fails, a second default template fails, and a database marked with an unknown future migration is refused.
-- [ ] **T1.2 Models and repository.** Typed structs and CRUD for every vault table, with DB-1 ids and timestamps, DB-2 `updated_at`, DB-7 and DB-8 checks, and DB-9 slug normalisation. Commit `.sqlx/`.
+- [x] **T1.2 Models and repository.** Typed structs and CRUD for every vault table, with DB-1 ids and timestamps, DB-2 `updated_at`, DB-7 and DB-8 checks, and DB-9 slug normalisation. Commit `.sqlx/`.
   - Implements: DB-1, DB-2, DB-6, DB-7, DB-8, DB-9
   - Done when: each rule has a passing and a failing test.
 - [ ] **T1.3 Seed default template.** Embed `assets/templates/default.typ` (a placeholder is fine until T2.3) and insert it as default on a fresh database.
