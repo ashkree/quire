@@ -101,7 +101,7 @@ The order is deliberate: core and CLI first, MCP and agent next, GUI last. The t
 - [x] **T5.2 Settings.** `settings.toml` load and save with defaults and unknown-key preservation.
   - Implements: SET section 14
   - Done when: a round-trip test keeps unknown keys.
-- [ ] **T5.3 Runner trait and fake runner.** `AgentRunner` as SPEC 10.1, and a fake agent binary in tests that can succeed, hang, crash, return malformed JSON, or return no `structured_output`.
+- [x] **T5.3 Runner trait and fake runner.** `AgentRunner` as SPEC 10.1, and a fake agent binary in tests that can succeed, hang, crash, return malformed JSON, or return no `structured_output`.
   - Done when: the fake covers each case, used by T5.4 tests.
 - [ ] **T5.4 Claude runner.** As SPEC 10.2. Verify flags against `claude --help` and record the version in D-019.
   - Implements: AGENT-1 to AGENT-11

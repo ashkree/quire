@@ -86,3 +86,8 @@ Passing data via `sys.inputs.cv_json` provides structured nested dictionaries an
 `pdf-extract = "=0.12.1"` is chosen as the PDF text extraction library for verifying reading order in tests (`RENDER-9`, PLAN T2.5).
 Reason: `pdf-extract` extracts text directly from in-memory PDF byte buffers via `extract_text_from_mem`, requires no external C libraries or system binaries, and preserves document flow order accurately across headings, grids, and list items.
 
+**D-021 Native async fn in traits for AgentRunner** (2026-11-16, accepted)
+`AgentRunner` uses native `async fn` in traits, supported natively in Rust 1.96 (`rust-toolchain.toml`, Rust 1.75+).
+Reason: avoids adding external `async-trait` dependency and heap allocation overhead from `Box<dyn Future>`.
+
+
