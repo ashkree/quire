@@ -81,7 +81,7 @@ The order is deliberate: core and CLI first, MCP and agent next, GUI last. The t
 
 ## M4 — MCP server
 
-- [ ] **T4.1 Server skeleton.** `quire --mcp` with rmcp over stdio, stderr logging set first, server instructions.
+- [x] **T4.1 Server skeleton.** `quire --mcp` with rmcp over stdio, stderr logging set first, server instructions.
   - Implements: MCP-1, MCP-2, MCP-3, MCP-4, ARCH-3, INV-4
   - Done when: a test spawns the binary, runs `initialize` and `tools/list`, and asserts every stdout line is JSON-RPC.
 - [ ] **T4.2 Read tools.** `get_profile`, `list_tags`, `get_vault`, `get_application`.

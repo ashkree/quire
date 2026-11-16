@@ -83,6 +83,11 @@ enum ArtifactCommands {
 async fn main() -> ExitCode {
     let cli = Cli::parse();
 
+    // ARCH-3, INV-4, MCP-1: In --mcp mode, enter stdio MCP server before any GUI code
+    if cli.mcp {
+        return run_mcp().await;
+    }
+
     match cli.command {
         Some(Commands::Import { file }) => run_import(file).await,
         Some(Commands::Export { file }) => run_export(file).await,
@@ -99,13 +104,42 @@ async fn main() -> ExitCode {
             }
         },
         None => {
-            if cli.mcp {
-                eprintln!("MCP mode not yet implemented");
-                ExitCode::from(1)
-            } else {
-                println!("Quire v{}", env!("CARGO_PKG_VERSION"));
-                ExitCode::SUCCESS
-            }
+            println!("Quire v{}", env!("CARGO_PKG_VERSION"));
+            ExitCode::SUCCESS
+        }
+    }
+}
+
+async fn run_mcp() -> ExitCode {
+    // MCP-2, INV-4: Ensure tracing logs exclusively to stderr. Stdout is strictly for JSON-RPC.
+    let env_filter = tracing_subscriber::EnvFilter::try_from_env("QUIRE_LOG")
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    tracing_subscriber::fmt()
+        .with_env_filter(env_filter)
+        .with_writer(std::io::stderr)
+        .init();
+
+    let paths = match QuirePaths::resolve() {
+        Ok(p) => p,
+        Err(err) => {
+            tracing::error!("Internal error resolving quire paths: {}", err);
+            return ExitCode::from(2);
+        }
+    };
+
+    let pool = match init_pool(&paths).await {
+        Ok(p) => p,
+        Err(err) => {
+            tracing::error!("Internal error initializing database pool: {}", err);
+            return ExitCode::from(2);
+        }
+    };
+
+    match quire_mcp::run_stdio_server(pool).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            tracing::error!("MCP server error: {}", err);
+            ExitCode::from(1)
         }
     }
 }

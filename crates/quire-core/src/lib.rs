@@ -23,5 +23,6 @@ pub use repo::*;
 pub use resolve::*;
 pub use selection::*;
 pub use snapshot::{EntryWithHighlights, SnapshotHighlight, VaultSnapshot};
+pub use sqlx;
 pub use validate::*;
 pub use vault_toml::*;
