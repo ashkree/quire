@@ -1,11 +1,18 @@
 //! Quire MCP library: stdio Model Context Protocol server over `quire-core`.
 
+use std::collections::{HashMap, HashSet};
+
 use quire_core::sqlx::SqlitePool;
+use quire_core::{get_application, VaultSnapshot};
+use rmcp::handler::server::wrapper::Parameters;
 use rmcp::handler::server::ServerHandler;
 use rmcp::model::CallToolResult;
+use rmcp::schemars::{self, JsonSchema};
 use rmcp::service::serve_server;
 use rmcp::transport::io::stdio;
-use rmcp::{tool_handler, tool_router};
+use rmcp::{tool, tool_handler, tool_router};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 pub const SERVER_INSTRUCTIONS: &str =
     "The vault is the only source of facts; bullets cannot be rewritten; summaries and emails must not introduce numbers absent from the vault.";
@@ -25,8 +32,340 @@ impl QuireMcpServer {
     }
 }
 
-#[tool_router(allow_empty)]
-impl QuireMcpServer {}
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct GetVaultParams {
+    /// Optional tag slugs to filter and score entries by
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
+
+    /// Optional entry kinds to filter by (e.g. "experience", "project", "education", "certification")
+    #[serde(default)]
+    pub kinds: Option<Vec<String>>,
+
+    /// Optional maximum number of entries to return
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct GetApplicationParams {
+    /// The unique ID of the application
+    pub application_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TagSummary {
+    pub slug: String,
+    pub label: String,
+    pub entry_count: i64,
+}
+
+#[tool_router]
+impl QuireMcpServer {
+    /// Get user profile, links, and all non-archived skills with ids and categories (MCP-5a).
+    #[tool(
+        name = "get_profile",
+        description = "Get user profile, links, and all non-archived skills with ids and categories"
+    )]
+    pub async fn get_profile(&self) -> CallToolResult {
+        let snapshot = match VaultSnapshot::load(&self.pool).await {
+            Ok(s) => s,
+            Err(err) => {
+                return tool_error("DATABASE_ERROR", err.to_string(), json!({}));
+            }
+        };
+
+        let profile = snapshot.profile.map(|p| {
+            json!({
+                "full_name": p.full_name,
+                "email": p.email,
+                "phone": p.phone,
+                "location": p.location,
+                "headline": p.headline,
+            })
+        });
+
+        let links: Vec<_> = snapshot
+            .links
+            .iter()
+            .map(|l| {
+                json!({
+                    "label": l.label,
+                    "url": l.url,
+                })
+            })
+            .collect();
+
+        let skills: Vec<_> = snapshot
+            .skills
+            .iter()
+            .map(|s| {
+                json!({
+                    "id": s.id,
+                    "name": s.name,
+                    "category": s.category,
+                })
+            })
+            .collect();
+
+        CallToolResult::structured(json!({
+            "profile": profile,
+            "links": links,
+            "skills": skills,
+        }))
+    }
+
+    /// List all tags with entry counts, sorted by entry count descending (MCP-5b).
+    #[tool(
+        name = "list_tags",
+        description = "List all tags with entry counts, sorted by entry count descending"
+    )]
+    pub async fn list_tags(&self) -> CallToolResult {
+        let snapshot = match VaultSnapshot::load(&self.pool).await {
+            Ok(s) => s,
+            Err(err) => {
+                return tool_error("DATABASE_ERROR", err.to_string(), json!({}));
+            }
+        };
+
+        let mut summaries: Vec<TagSummary> = snapshot
+            .tags
+            .iter()
+            .map(|tag| {
+                let count = snapshot
+                    .entries
+                    .iter()
+                    .filter(|e| {
+                        e.tags.iter().any(|t| t.tag_id == tag.id)
+                            || e.highlights
+                                .iter()
+                                .any(|h| h.tags.iter().any(|t| t.tag_id == tag.id))
+                    })
+                    .count();
+                TagSummary {
+                    slug: tag.slug.clone(),
+                    label: tag.label.clone(),
+                    entry_count: count as i64,
+                }
+            })
+            .collect();
+
+        summaries.sort_by(|a, b| {
+            b.entry_count
+                .cmp(&a.entry_count)
+                .then_with(|| a.slug.cmp(&b.slug))
+        });
+
+        CallToolResult::structured(serde_json::to_value(&summaries).unwrap_or(json!([])))
+    }
+
+    /// Get career vault entries with their highlights, optionally filtered by tags or kinds, scored and sorted (MCP-5c, MCP-7, MCP-8).
+    #[tool(
+        name = "get_vault",
+        description = "Get career vault entries with their highlights, optionally filtered by tags or kinds, scored and sorted"
+    )]
+    pub async fn get_vault(&self, params: Parameters<GetVaultParams>) -> CallToolResult {
+        let params = params.0;
+        let snapshot = match VaultSnapshot::load(&self.pool).await {
+            Ok(s) => s,
+            Err(err) => {
+                return tool_error("DATABASE_ERROR", err.to_string(), json!({}));
+            }
+        };
+
+        let tag_by_slug: HashMap<&str, &quire_core::Tag> =
+            snapshot.tags.iter().map(|t| (t.slug.as_str(), t)).collect();
+        let tag_by_id: HashMap<&str, &quire_core::Tag> =
+            snapshot.tags.iter().map(|t| (t.id.as_str(), t)).collect();
+
+        let mut unknown_tags = Vec::new();
+        let mut requested_tag_ids = HashSet::new();
+
+        if let Some(ref tags) = params.tags {
+            for slug in tags {
+                if let Some(t) = tag_by_slug.get(slug.as_str()) {
+                    requested_tag_ids.insert(t.id.as_str());
+                } else {
+                    unknown_tags.push(slug.clone());
+                }
+            }
+        }
+
+        // Filter by kinds if specified
+        let candidate_entries: Vec<&quire_core::EntryWithHighlights> = snapshot
+            .entries
+            .iter()
+            .filter(|e| {
+                if let Some(ref kinds) = params.kinds {
+                    if !kinds.is_empty() {
+                        return kinds
+                            .iter()
+                            .any(|k| k.eq_ignore_ascii_case(&e.entry.kind.to_string()));
+                    }
+                }
+                true
+            })
+            .collect();
+
+        // Calculate score for each entry per MCP-7
+        let has_requested_tags = params.tags.as_ref().is_some_and(|t| !t.is_empty());
+        let mut scored_entries: Vec<(i64, &quire_core::EntryWithHighlights)> = candidate_entries
+            .into_iter()
+            .map(|e| {
+                let score = if has_requested_tags {
+                    let entry_max = e
+                        .tags
+                        .iter()
+                        .filter(|et| requested_tag_ids.contains(et.tag_id.as_str()))
+                        .map(|et| et.weight)
+                        .max()
+                        .unwrap_or(0);
+                    let hl_max = e
+                        .highlights
+                        .iter()
+                        .flat_map(|h| h.tags.iter())
+                        .filter(|ht| requested_tag_ids.contains(ht.tag_id.as_str()))
+                        .map(|ht| ht.weight)
+                        .max()
+                        .unwrap_or(0);
+                    std::cmp::max(entry_max, hl_max)
+                } else {
+                    0
+                };
+                (score, e)
+            })
+            .collect();
+
+        // MCP-7: sort by score desc, then by date as in RESOLVE-2
+        scored_entries.sort_by(|(score_a, ea), (score_b, eb)| {
+            let is_curr_a = ea.entry.end_month.is_none() && ea.entry.start_month.is_some();
+            let is_curr_b = eb.entry.end_month.is_none() && eb.entry.start_month.is_some();
+
+            score_b
+                .cmp(score_a)
+                .then_with(|| (!is_curr_a).cmp(&(!is_curr_b)))
+                .then_with(|| {
+                    eb.entry
+                        .end_month
+                        .as_deref()
+                        .cmp(&ea.entry.end_month.as_deref())
+                })
+                .then_with(|| {
+                    eb.entry
+                        .start_month
+                        .as_deref()
+                        .cmp(&ea.entry.start_month.as_deref())
+                })
+                .then_with(|| ea.entry.sort_order.cmp(&eb.entry.sort_order))
+                .then_with(|| ea.entry.id.cmp(&eb.entry.id))
+        });
+
+        // Limit if specified
+        if let Some(lim) = params.limit {
+            scored_entries.truncate(lim);
+        }
+
+        let entries: Vec<_> = scored_entries
+            .into_iter()
+            .map(|(score, e)| {
+                let tags: Vec<_> = e
+                    .tags
+                    .iter()
+                    .filter_map(|et| {
+                        tag_by_id.get(et.tag_id.as_str()).map(|t| {
+                            json!({
+                                "slug": t.slug,
+                                "weight": et.weight,
+                                "rationale": et.rationale,
+                            })
+                        })
+                    })
+                    .collect();
+
+                let highlights: Vec<_> = e
+                    .highlights
+                    .iter()
+                    .map(|h| {
+                        let h_tags: Vec<_> = h
+                            .tags
+                            .iter()
+                            .filter_map(|ht| {
+                                tag_by_id.get(ht.tag_id.as_str()).map(|t| {
+                                    json!({
+                                        "slug": t.slug,
+                                        "weight": ht.weight,
+                                    })
+                                })
+                            })
+                            .collect();
+
+                        json!({
+                            "id": h.highlight.id,
+                            "body": h.highlight.body,
+                            "tags": h_tags,
+                        })
+                    })
+                    .collect();
+
+                json!({
+                    "id": e.entry.id,
+                    "kind": e.entry.kind.to_string(),
+                    "title": e.entry.title,
+                    "organisation": e.entry.organisation,
+                    "location": e.entry.location,
+                    "url": e.entry.url,
+                    "start": e.entry.start_month,
+                    "end": e.entry.end_month,
+                    "description": e.entry.description,
+                    "score": score,
+                    "tags": tags,
+                    "highlights": highlights,
+                })
+            })
+            .collect();
+
+        CallToolResult::structured(json!({
+            "entries": entries,
+            "unknown_tags": unknown_tags,
+        }))
+    }
+
+    /// Get job application details by application ID (MCP-5d).
+    #[tool(
+        name = "get_application",
+        description = "Get job application details by application ID"
+    )]
+    pub async fn get_application(
+        &self,
+        params: Parameters<GetApplicationParams>,
+    ) -> CallToolResult {
+        let app_id = params.0.application_id.trim();
+        if app_id.is_empty() {
+            return tool_error(
+                "INVALID_ARGUMENT",
+                "application_id cannot be empty",
+                json!({}),
+            );
+        }
+
+        match get_application(&self.pool, app_id).await {
+            Ok(Some(app)) => CallToolResult::structured(json!({
+                "id": app.id,
+                "company": app.company,
+                "role": app.role,
+                "source_url": app.source_url,
+                "jd_text": app.jd_text,
+                "status": app.status,
+            })),
+            Ok(None) => tool_error(
+                "NOT_FOUND",
+                format!("Application '{}' not found", app_id),
+                json!({ "application_id": app_id }),
+            ),
+            Err(err) => tool_error("DATABASE_ERROR", err.to_string(), json!({})),
+        }
+    }
+}
 
 #[tool_handler(
     name = "quire",
@@ -60,6 +399,36 @@ pub fn tool_error(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tempfile::TempDir;
+
+    async fn setup_test_db() -> (TempDir, SqlitePool, quire_core::Application) {
+        let dir = TempDir::new().expect("tempdir");
+        let paths = quire_core::QuirePaths::from_base_dir(dir.path());
+        let pool = quire_core::init_pool(&paths).await.expect("init pool");
+
+        let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap();
+        let toml_str = std::fs::read_to_string(repo_root.join("tests/fixtures/vault/full.toml"))
+            .expect("read full.toml");
+        quire_core::import_vault_from_toml(&pool, &toml_str)
+            .await
+            .expect("import vault");
+
+        let app = quire_core::create_application(
+            &pool,
+            "Acme Cloud",
+            "Distributed Systems Engineer",
+            "Role description...",
+            Some("https://example.com/jobs/1"),
+        )
+        .await
+        .expect("create app");
+
+        (dir, pool, app)
+    }
 
     #[tokio::test]
     async fn test_server_info_and_instructions() {
@@ -83,5 +452,135 @@ mod tests {
         assert_eq!(structured["code"], "UNKNOWN_ID");
         assert_eq!(structured["message"], "Item not found");
         assert_eq!(structured["details"]["id"], "123");
+    }
+
+    #[tokio::test]
+    async fn test_get_profile() {
+        let (_dir, pool, _app) = setup_test_db().await;
+        let server = QuireMcpServer::new(pool);
+
+        let res = server.get_profile().await;
+        assert_eq!(res.is_error, Some(false));
+        let structured = res.structured_content.expect("content");
+        assert_eq!(structured["profile"]["full_name"], "Alex Mercer");
+        assert_eq!(
+            structured["profile"]["headline"],
+            "Distributed Systems Engineer"
+        );
+        assert!(structured["links"].as_array().unwrap().len() >= 2);
+        assert!(structured["skills"].as_array().unwrap().len() >= 2);
+    }
+
+    #[tokio::test]
+    async fn test_list_tags() {
+        let (_dir, pool, _app) = setup_test_db().await;
+        let server = QuireMcpServer::new(pool);
+
+        let res = server.list_tags().await;
+        assert_eq!(res.is_error, Some(false));
+        let structured = res.structured_content.expect("content");
+        let list = structured.as_array().expect("array of tags");
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0]["slug"], "distributed-systems");
+        assert_eq!(list[0]["entry_count"], 2);
+        assert_eq!(list[1]["slug"], "rust");
+        assert_eq!(list[1]["entry_count"], 1);
+    }
+
+    #[tokio::test]
+    async fn test_get_vault_all_and_tags_scoring_and_limit() {
+        let (_dir, pool, _app) = setup_test_db().await;
+        let server = QuireMcpServer::new(pool);
+
+        // 1. No arguments: returns all non-archived entries (MCP-7)
+        let res_all = server
+            .get_vault(Parameters(GetVaultParams::default()))
+            .await;
+        assert_eq!(res_all.is_error, Some(false));
+        let s_all = res_all.structured_content.expect("content");
+        let entries_all = s_all["entries"].as_array().unwrap();
+        assert_eq!(entries_all.len(), 2);
+        assert_eq!(s_all["unknown_tags"].as_array().unwrap().len(), 0);
+
+        // 2. Filter & score with tags, including an unknown tag (MCP-7, MCP-8)
+        let res_tags = server
+            .get_vault(Parameters(GetVaultParams {
+                tags: Some(vec![
+                    "distributed-systems".to_string(),
+                    "unknown-slug".to_string(),
+                ]),
+                kinds: None,
+                limit: None,
+            }))
+            .await;
+        assert_eq!(res_tags.is_error, Some(false));
+        let s_tags = res_tags.structured_content.expect("content");
+        assert_eq!(
+            s_tags["unknown_tags"].as_array().unwrap(),
+            &[serde_json::Value::String("unknown-slug".to_string())]
+        );
+        let entries_tags = s_tags["entries"].as_array().unwrap();
+        assert_eq!(entries_tags.len(), 2);
+        // Senior Systems Engineer: weight 9
+        assert_eq!(entries_tags[0]["title"], "Senior Systems Engineer");
+        assert_eq!(entries_tags[0]["score"], 9);
+        // UC Berkeley: weight 7
+        assert_eq!(entries_tags[1]["title"], "B.S. in Computer Science");
+        assert_eq!(entries_tags[1]["score"], 7);
+
+        // 3. Filter with kinds
+        let res_kinds = server
+            .get_vault(Parameters(GetVaultParams {
+                tags: None,
+                kinds: Some(vec!["education".to_string()]),
+                limit: None,
+            }))
+            .await;
+        let s_kinds = res_kinds.structured_content.expect("content");
+        let entries_kinds = s_kinds["entries"].as_array().unwrap();
+        assert_eq!(entries_kinds.len(), 1);
+        assert_eq!(entries_kinds[0]["kind"], "education");
+
+        // 4. Limit caps the number of entries (MCP-7)
+        let res_limit = server
+            .get_vault(Parameters(GetVaultParams {
+                tags: None,
+                kinds: None,
+                limit: Some(1),
+            }))
+            .await;
+        let s_limit = res_limit.structured_content.expect("content");
+        let entries_limit = s_limit["entries"].as_array().unwrap();
+        assert_eq!(entries_limit.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn test_get_application() {
+        let (_dir, pool, app) = setup_test_db().await;
+        let server = QuireMcpServer::new(pool);
+
+        // Success
+        let res_ok = server
+            .get_application(Parameters(GetApplicationParams {
+                application_id: app.id.clone(),
+            }))
+            .await;
+        assert_eq!(res_ok.is_error, Some(false));
+        let s_ok = res_ok.structured_content.expect("content");
+        assert_eq!(s_ok["id"], app.id);
+        assert_eq!(s_ok["company"], "Acme Cloud");
+        assert_eq!(s_ok["role"], "Distributed Systems Engineer");
+        assert_eq!(s_ok["source_url"], "https://example.com/jobs/1");
+        assert_eq!(s_ok["status"], "new");
+
+        // Not found
+        let res_not_found = server
+            .get_application(Parameters(GetApplicationParams {
+                application_id: "01930000-0000-7000-8000-000000000000".to_string(),
+            }))
+            .await;
+        assert_eq!(res_not_found.is_error, Some(true));
+        let s_err = res_not_found.structured_content.expect("content");
+        assert_eq!(s_err["code"], "NOT_FOUND");
     }
 }
