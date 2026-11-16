@@ -1,0 +1,71 @@
+{
+  "profile": {
+    "full_name": "Alex Mercer",
+    "email": "alex.mercer@example.com",
+    "phone": "+1 555 019 2834",
+    "location": "San Francisco, CA",
+    "headline": "Distributed Systems Engineer",
+    "links": [
+      {
+        "label": "GitHub",
+        "url": "https://github.com/alexmercer"
+      },
+      {
+        "label": "LinkedIn",
+        "url": "https://www.linkedin.com/in/alexmercer"
+      }
+    ]
+  },
+  "summary": "Distributed systems engineer with deep expertise in consensus protocols, storage engines, and high-throughput services. Track record of improving latency by 45% and reducing production incidents.",
+  "sections": [
+    {
+      "kind": "experience",
+      "title": "Experience",
+      "entries": [
+        {
+          "title": "Senior Systems Engineer",
+          "organisation": "Acme Cloud",
+          "location": "San Francisco, CA",
+          "url": null,
+          "dates": "Jan 2023 – Jun 2025",
+          "description": null,
+          "highlights": [
+            "Designed a multi-raft storage engine in Rust that improved tail latency by 45%.",
+            "Automated chaos engineering pipeline reducing production incidents by 30%."
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "education",
+      "title": "Education",
+      "entries": [
+        {
+          "title": "B.S. in Computer Science",
+          "organisation": "University of California, Berkeley",
+          "location": "Berkeley, CA",
+          "url": null,
+          "dates": "Aug 2018 – May 2022",
+          "description": null,
+          "highlights": [
+            "Published undergraduate paper on gossip protocols in peer-to-peer networks."
+          ]
+        }
+      ]
+    }
+  ],
+  "skills": [
+    {
+      "category": "Languages",
+      "names": [
+        "Rust"
+      ]
+    },
+    {
+      "category": "Databases",
+      "names": [
+        "SQLite"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "profile": {
+    "full_name": "Dev Minimal",
+    "email": "dev@example.com",
+    "phone": null,
+    "location": null,
+    "headline": null,
+    "links": []
+  },
+  "summary": "Minimalist software developer.",
+  "sections": [
+    {
+      "kind": "project",
+      "title": "Projects",
+      "entries": [
+        {
+          "title": "Minimal Project",
+          "organisation": null,
+          "location": null,
+          "url": null,
+          "dates": null,
+          "description": null,
+          "highlights": []
+        }
+      ]
+    }
+  ],
+  "skills": [
+    {
+      "category": null,
+      "names": [
+        "Problem Solving"
+      ]
+    }
+  ]
+}

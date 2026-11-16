@@ -1,0 +1,26 @@
+{
+  "summary": "Distributed systems engineer with deep expertise in consensus protocols, storage engines, and high-throughput services. Track record of improving latency by 45% and reducing production incidents.",
+  "entries": [
+    {
+      "entry_id": "019335a0-1000-7000-8000-000000000001",
+      "highlight_ids": [
+        "019335a0-1000-7000-8000-000000000002",
+        "019335a0-1000-7000-8000-000000000003"
+      ]
+    },
+    {
+      "entry_id": "019335a0-2000-7000-8000-000000000001",
+      "highlight_ids": [
+        "019335a0-2000-7000-8000-000000000002"
+      ]
+    }
+  ],
+  "skill_ids": [
+    "019335a0-3000-7000-8000-000000000001",
+    "019335a0-3000-7000-8000-000000000002"
+  ],
+  "email": {
+    "subject": "Application for Distributed Systems Engineer - Alex Mercer",
+    "body": "Dear Engineering Team,\n\nI am writing to express my strong interest in the Distributed Systems Engineer position. With my background in architecting consensus protocols and optimizing tail latency in Rust, I am confident I can make an immediate impact.\n\nBest regards,\nAlex Mercer"
+  }
+}

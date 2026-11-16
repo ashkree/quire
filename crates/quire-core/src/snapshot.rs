@@ -183,9 +183,9 @@ impl VaultSnapshot {
         None
     }
 
-    /// Retrieve a skill by ID.
+    /// Retrieve a skill by ID or name.
     pub fn get_skill(&self, id: &str) -> Option<&Skill> {
-        self.skills.iter().find(|s| s.id == id)
+        self.skills.iter().find(|s| s.id == id || s.name == id)
     }
 
     /// Retrieve a tag by ID.

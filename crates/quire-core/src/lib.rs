@@ -6,6 +6,8 @@ pub mod models;
 pub mod paths;
 pub mod render;
 pub mod repo;
+pub mod resolve;
+pub mod selection;
 pub mod snapshot;
 pub mod vault_toml;
 
@@ -15,5 +17,7 @@ pub use models::*;
 pub use paths::QuirePaths;
 pub use render::*;
 pub use repo::*;
+pub use resolve::*;
+pub use selection::*;
 pub use snapshot::{EntryWithHighlights, SnapshotHighlight, VaultSnapshot};
 pub use vault_toml::*;

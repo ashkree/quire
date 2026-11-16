@@ -1,0 +1,43 @@
+{
+  "profile": {
+    "full_name": "C# $2M R&D 50% *nix user@host a_b <tag> \\",
+    "email": "user@host",
+    "phone": "C# $2M R&D 50% *nix user@host a_b <tag> \\",
+    "location": "C# $2M R&D 50% *nix user@host a_b <tag> \\",
+    "headline": "C# $2M R&D 50% *nix user@host a_b <tag> \\",
+    "links": [
+      {
+        "label": "C# $2M R&D 50% *nix user@host a_b <tag> \\",
+        "url": "https://example.com/user@host"
+      }
+    ]
+  },
+  "summary": "C# $2M R&D 50% *nix user@host a_b <tag> \\",
+  "sections": [
+    {
+      "kind": "experience",
+      "title": "Experience",
+      "entries": [
+        {
+          "title": "C# $2M R&D 50% *nix user@host a_b <tag> \\",
+          "organisation": "C# $2M R&D 50% *nix user@host a_b <tag> \\",
+          "location": "C# $2M R&D 50% *nix user@host a_b <tag> \\",
+          "url": "https://example.com/C#",
+          "dates": "Jan 2024 – Jan 2025",
+          "description": "C# $2M R&D 50% *nix user@host a_b <tag> \\",
+          "highlights": [
+            "C# $2M R&D 50% *nix user@host a_b <tag> \\"
+          ]
+        }
+      ]
+    }
+  ],
+  "skills": [
+    {
+      "category": "C# $2M R&D 50% *nix user@host a_b <tag> \\",
+      "names": [
+        "C# $2M R&D 50% *nix user@host a_b <tag> \\"
+      ]
+    }
+  ]
+}
