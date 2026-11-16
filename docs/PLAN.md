@@ -23,7 +23,7 @@ The order is deliberate: core and CLI first, MCP and agent next, GUI last. The t
 - [ ] **T0.3 CI.** GitHub Actions on `ubuntu-latest` and `macos-latest`: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, with `SQLX_OFFLINE=true`.
   - Implements: NFR-4
   - Done when: CI is green on an empty-but-compiling workspace.
-- [ ] **T0.4 Data directory.** `quire_core::paths` resolving data dir, config dir and `QUIRE_DATA_DIR` override.
+- [x] **T0.4 Data directory.** `quire_core::paths` resolving data dir, config dir and `QUIRE_DATA_DIR` override.
   - Implements: ARCH-4, ARCH-5, ARCH-6, ARCH-7
   - Done when: unit tests cover the override and the default on the host OS.
 
