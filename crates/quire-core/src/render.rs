@@ -4,10 +4,10 @@ use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
 use typst::diag::SourceDiagnostic;
-use typst::foundations::{Datetime, Smart};
+use typst::foundations::{Datetime, Dict, IntoValue, Smart};
 use typst::layout::{Frame, FrameItem};
-use typst::syntax::{DiagSpanKind, Source};
-use typst_as_lib::{TypstEngine, TypstTemplateEngineBuilder};
+use typst::syntax::{ast, DiagSpanKind, Source, SpanKind, SyntaxKind, SyntaxNode};
+use typst_as_lib::{TypstAsLibError, TypstEngine, TypstTemplateEngineBuilder};
 use typst_layout::PagedDocument;
 use typst_pdf::{PdfOptions, Timestamp};
 
@@ -179,10 +179,122 @@ pub fn collect_warnings(
     warnings
 }
 
+// ---------------------------------------------------------------------------
+// Template Validation (RENDER-3)
+// ---------------------------------------------------------------------------
+
+fn node_line_column(node: &SyntaxNode, source: &Source) -> (Option<usize>, Option<usize>) {
+    let range = match node.span().get() {
+        SpanKind::Detached => None,
+        SpanKind::Range { range, .. } => Some(range),
+        SpanKind::Number { num, .. } => source.range(num, None),
+    };
+    if let Some(range) = range {
+        if let Some((l, c)) = source.lines().byte_to_line_column(range.start) {
+            (Some(l + 1), Some(c + 1))
+        } else {
+            (None, None)
+        }
+    } else {
+        (None, None)
+    }
+}
+
+fn check_syntax_node_for_forbidden(
+    node: &SyntaxNode,
+    source: &Source,
+    diagnostics: &mut Vec<RenderDiagnostic>,
+) {
+    match node.kind() {
+        SyntaxKind::ModuleInclude | SyntaxKind::Include => {
+            let (line, column) = node_line_column(node, source);
+            diagnostics.push(RenderDiagnostic {
+                message: "forbidden keyword 'include' in template (RENDER-3)".to_string(),
+                line,
+                column,
+            });
+        }
+        SyntaxKind::ModuleImport | SyntaxKind::Import => {
+            let (line, column) = node_line_column(node, source);
+            diagnostics.push(RenderDiagnostic {
+                message: "forbidden keyword 'import' on external files in template (RENDER-3)"
+                    .to_string(),
+                line,
+                column,
+            });
+        }
+        SyntaxKind::FuncCall => {
+            if let Some(call) = node.cast::<ast::FuncCall>() {
+                if let ast::Expr::Ident(ident) = call.callee() {
+                    let name = ident.as_str();
+                    if name == "eval" || name == "read" {
+                        let (line, column) = node_line_column(node, source);
+                        diagnostics.push(RenderDiagnostic {
+                            message: format!(
+                                "forbidden function call '{name}' in template (RENDER-3)"
+                            ),
+                            line,
+                            column,
+                        });
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+
+    for child in node.children() {
+        check_syntax_node_for_forbidden(child, source, diagnostics);
+    }
+}
+
+/// Validate template source per RENDER-3.
+/// Rejects forbidden constructs (`eval`, `read`, `include`, non-embedded `import`)
+/// and validates compilation against `tests/fixtures/resolved/full.json`.
+pub fn validate_template(source_text: &str) -> Result<(), RenderError> {
+    let source = Source::detached(source_text);
+    let mut diagnostics = Vec::new();
+    check_syntax_node_for_forbidden(source.root(), &source, &mut diagnostics);
+
+    if !diagnostics.is_empty() {
+        return Err(RenderError {
+            message: "template contains forbidden constructs (RENDER-3)".to_string(),
+            diagnostics,
+        });
+    }
+
+    let full_json = include_str!("../../../tests/fixtures/resolved/full.json");
+    let engine = engine_builder().main_file(source_text).build();
+
+    let mut inputs = Dict::new();
+    inputs.insert("cv_json".into(), full_json.into_value());
+
+    let warned = engine.compile_with_input::<_, PagedDocument>(inputs);
+    match warned.output {
+        Ok(_) => Ok(()),
+        Err(err) => {
+            let diags = match err {
+                TypstAsLibError::TypstSource(src_diags) => src_diags
+                    .iter()
+                    .map(|d| map_diagnostic(d, source_text))
+                    .collect(),
+                other => vec![RenderDiagnostic {
+                    message: other.to_string(),
+                    line: None,
+                    column: None,
+                }],
+            };
+            Err(RenderError {
+                message: "template failed compilation against full.json (RENDER-3)".to_string(),
+                diagnostics: diags,
+            })
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use typst::foundations::{Dict, IntoValue};
 
     #[test]
     fn test_embedded_fonts_cover_glyphs_fixture_with_zero_warnings() {
@@ -242,6 +354,87 @@ mod tests {
         assert!(
             warnings.iter().any(|w| w.code == "MISSING_GLYPH"),
             "expected MISSING_GLYPH warning for character not in Noto Sans, got: {warnings:?}"
+        );
+    }
+
+    #[test]
+    fn test_template_validation_rejects_forbidden_constructs_render_3() {
+        // 1. Forbidden include
+        let err_include = validate_template("#include \"secret.typ\"\n").unwrap_err();
+        assert!(err_include
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("forbidden keyword 'include'")));
+
+        // 2. Forbidden import
+        let err_import = validate_template("#import \"secret.typ\": *\n").unwrap_err();
+        assert!(err_import
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("forbidden keyword 'import'")));
+
+        // 3. Forbidden eval
+        let err_eval = validate_template("#let code = \"1 + 1\"; #eval(code)\n").unwrap_err();
+        assert!(err_eval
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("forbidden function call 'eval'")));
+
+        // 4. Forbidden read
+        let err_read = validate_template("#let content = read(\"data.txt\")\n").unwrap_err();
+        assert!(err_read
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("forbidden function call 'read'")));
+    }
+
+    #[test]
+    fn test_default_template_validates_and_renders_all_fixtures_literally() {
+        let default_typ = include_str!("../../../assets/templates/default.typ");
+
+        // RENDER-3: validate_template must succeed on default.typ
+        validate_template(default_typ).expect("default.typ must validate");
+
+        let engine = engine_builder().main_file(default_typ).build();
+
+        // 1. full.json
+        let full_json = include_str!("../../../tests/fixtures/resolved/full.json");
+        let mut inputs_full = Dict::new();
+        inputs_full.insert("cv_json".into(), full_json.into_value());
+        let doc_full = engine
+            .compile_with_input::<_, PagedDocument>(inputs_full)
+            .output
+            .expect("full.json must compile");
+        let pdf_full = typst_pdf::pdf(&doc_full, &deterministic_pdf_options()).expect("full pdf");
+        assert!(!pdf_full.is_empty());
+
+        // 2. minimal.json (every optional field null)
+        let min_json = include_str!("../../../tests/fixtures/resolved/minimal.json");
+        let mut inputs_min = Dict::new();
+        inputs_min.insert("cv_json".into(), min_json.into_value());
+        let doc_min = engine
+            .compile_with_input::<_, PagedDocument>(inputs_min)
+            .output
+            .expect("minimal.json must compile");
+        let pdf_min = typst_pdf::pdf(&doc_min, &deterministic_pdf_options()).expect("min pdf");
+        assert!(!pdf_min.is_empty());
+
+        // 3. special-chars.json: C# $2M R&D 50% *nix user@host a_b <tag> \
+        let special_json = include_str!("../../../tests/fixtures/resolved/special-chars.json");
+        let mut inputs_special = Dict::new();
+        inputs_special.insert("cv_json".into(), special_json.into_value());
+        let warned_special = engine.compile_with_input::<_, PagedDocument>(inputs_special);
+        let doc_special = warned_special
+            .output
+            .expect("special-chars.json must compile without error");
+        let pdf_special =
+            typst_pdf::pdf(&doc_special, &deterministic_pdf_options()).expect("special pdf");
+        assert!(!pdf_special.is_empty());
+
+        let warnings = collect_warnings(&warned_special.warnings, Some(&doc_special));
+        assert!(
+            warnings.is_empty(),
+            "special-chars.json must render literally with zero missing glyphs or warnings, got: {warnings:?}"
         );
     }
 }

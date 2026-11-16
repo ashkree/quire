@@ -76,6 +76,8 @@ Reason: Guarantees deterministic compilation and reproducible behavior across en
 `Noto Sans` (Regular, Bold, Italic, BoldItalic) under the SIL Open Font License 1.1, vendored into `assets/fonts/` with `LICENSE` and embedded directly into the binary via `include_bytes!`. No system font lookup is performed (`INV-7`).
 Reason: Noto Sans provides clean, professional typography and complete coverage of Latin, Latin Extended, Greek, and Cyrillic scripts required by `RENDER-4`. Embedded font bytes ensure deterministic compilation and identical PDF output across Linux and macOS (`RENDER-5`). Verified by compiling `tests/fixtures/text/glyphs.txt` with zero missing-glyph warnings.
 
-**D-018 Typst JSON input call verified** (pending, PLAN T2.3)
+**D-018 Typst JSON input call verified** (2026-11-16, accepted)
+Typst 0.15.1 and `typst-as-lib 0.17.0` verified to parse JSON inputs via `#let cv = json(bytes(sys.inputs.cv_json))`.
+Passing data via `sys.inputs.cv_json` provides structured nested dictionaries and arrays, correctly interprets JSON `null` values as Typst `none`, and preserves special characters (including `#`, `$`, `%`, `&`, `*`, `_`, `\`, `<tag>`) without escaping or string interpolation (`INV-3`, `RENDER-2`). Tested across `full.json`, `minimal.json`, and `special-chars.json` fixtures.
 
 **D-019 Claude Code version and flags verified** (pending, PLAN T5.4)
