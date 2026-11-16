@@ -26,6 +26,7 @@ dioxus = { version = "=0.7.10" }
 rmcp = { version = "=3.10.0" }
 typst-as-lib = "=0.17.0"
 typst = "=0.15.1"
+typst-layout = "=0.15.1"
 typst-pdf = "=0.15.1"
 typst-render = "=0.15.1"
 sqlx = { version = "=0.9.0", default-features = false }

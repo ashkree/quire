@@ -46,7 +46,7 @@ The order is deliberate: core and CLI first, MCP and agent next, GUI last. The t
 
 ## M2 — Renderer
 
-- [ ] **T2.1 Fonts.** Choose and add fonts under `assets/fonts/` (open licences only, licence files included). Record the choice in D-017.
+- [x] **T2.1 Fonts.** Choose and add fonts under `assets/fonts/` (open licences only, licence files included). Record the choice in D-017.
   - Implements: INV-7, RENDER-4
   - Done when: the embedded fonts render every character in `tests/fixtures/text/glyphs.txt` (Latin Extended, Greek, Cyrillic) with no missing-glyph warning.
 - [ ] **T2.2 Resolve.** `resolve(&Selection, &VaultSnapshot) -> ResolvedCv` with JSON serialisation as SPEC 8.2.

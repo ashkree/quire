@@ -47,6 +47,10 @@ pub enum CoreError {
     /// Underlying I/O error.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+
+    /// Typst template compilation or rendering error (RENDER-6).
+    #[error("render error: {0}")]
+    Render(#[from] crate::render::RenderError),
 }
 
 /// Convenience result alias for `quire-core`.

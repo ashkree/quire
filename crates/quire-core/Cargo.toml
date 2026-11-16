@@ -20,6 +20,7 @@ toml_edit = { workspace = true }
 tracing = { workspace = true }
 typst = { workspace = true }
 typst-as-lib = { workspace = true }
+typst-layout = { workspace = true }
 typst-pdf = { workspace = true }
 typst-render = { workspace = true }
 uuid = { workspace = true, features = ["v7", "serde"] }

@@ -56,7 +56,7 @@ All external workspace dependencies are pinned to exact versions (`=x.y.z`) in r
 - `dioxus = "=0.7.10"` (GUI desktop, `quire-app` only)
 - `rmcp = "=3.10.0"` (MCP server, `quire-mcp` only)
 - `typst-as-lib = "=0.17.0"` (embedded Typst engine)
-- `typst = "=0.15.1"`, `typst-pdf = "=0.15.1"`, `typst-render = "=0.15.1"`
+- `typst = "=0.15.1"`, `typst-layout = "=0.15.1"`, `typst-pdf = "=0.15.1"`, `typst-render = "=0.15.1"`
 - `sqlx = "=0.9.0"` (SQLite async pool, migrations)
 - `tokio = "=1.54.1"`, `tokio-util = "=0.7.20"`
 - `serde = "=1.0.229"`, `serde_json = "=1.0.154"`
@@ -72,7 +72,9 @@ All external workspace dependencies are pinned to exact versions (`=x.y.z`) in r
 - Dev-dependencies: `pdf-extract = "=0.12.1"`, `proptest = "=1.12.0"`, `tempfile = "=3.20.0"`.
 Reason: Guarantees deterministic compilation and reproducible behavior across environments, with `Cargo.lock` tracked.
 
-**D-017 Embedded fonts** (pending, PLAN T2.1)
+**D-017 Embedded fonts** (2026-11-16, accepted)
+`Noto Sans` (Regular, Bold, Italic, BoldItalic) under the SIL Open Font License 1.1, vendored into `assets/fonts/` with `LICENSE` and embedded directly into the binary via `include_bytes!`. No system font lookup is performed (`INV-7`).
+Reason: Noto Sans provides clean, professional typography and complete coverage of Latin, Latin Extended, Greek, and Cyrillic scripts required by `RENDER-4`. Embedded font bytes ensure deterministic compilation and identical PDF output across Linux and macOS (`RENDER-5`). Verified by compiling `tests/fixtures/text/glyphs.txt` with zero missing-glyph warnings.
 
 **D-018 Typst JSON input call verified** (pending, PLAN T2.3)
 
