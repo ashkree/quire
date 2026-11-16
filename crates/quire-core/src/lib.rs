@@ -9,6 +9,7 @@ pub mod repo;
 pub mod resolve;
 pub mod selection;
 pub mod snapshot;
+pub mod validate;
 pub mod vault_toml;
 
 pub use db::{data_version, init_pool, seed_default_template, DEFAULT_TEMPLATE};
@@ -20,4 +21,5 @@ pub use repo::*;
 pub use resolve::*;
 pub use selection::*;
 pub use snapshot::{EntryWithHighlights, SnapshotHighlight, VaultSnapshot};
+pub use validate::*;
 pub use vault_toml::*;
