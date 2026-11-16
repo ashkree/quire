@@ -90,7 +90,7 @@ The order is deliberate: core and CLI first, MCP and agent next, GUI last. The t
 - [x] **T4.3 `submit_draft`.** Wraps T3.3.
   - Implements: MCP-6, MCP-11
   - Done when: protocol tests cover success, each validation error code, and a render error.
-- [ ] **T4.4 Manual check with Claude Code.** Register the dev build with Claude Code and produce a draft from a fixture application in an interactive session.
+- [x] **T4.4 Manual check with Claude Code.** Register the dev build with Claude Code and produce a draft from a fixture application in an interactive session.
   - Done when: steps and the Claude Code version used are written in `docs/manual-tests.md`.
 
 ## M5 — Orchestration
