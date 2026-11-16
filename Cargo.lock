@@ -5477,6 +5477,8 @@ dependencies = [
  "quire-mcp",
  "readability",
  "reqwest",
+ "serde_json",
+ "sqlx",
  "tempfile",
  "tokio",
  "tracing",

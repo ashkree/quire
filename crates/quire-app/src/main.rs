@@ -4,7 +4,11 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use quire_core::{export_vault_to_toml, import_vault_from_toml, init_pool, CoreError, QuirePaths};
+use quire_core::{
+    export_vault_to_toml, get_application, get_default_template, get_template_by_name,
+    import_vault_from_toml, init_pool, render, resolve, CoreError, QuirePaths, Selection,
+    VaultSnapshot, DEFAULT_TEMPLATE,
+};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -33,6 +37,23 @@ enum Commands {
         /// Path to the destination TOML file
         file: PathBuf,
     },
+    /// Validate, resolve and render a selection to PDF without the agent (SPEC 11)
+    Render {
+        /// Path to the selection JSON file
+        selection: PathBuf,
+
+        /// Application ID to render for
+        #[arg(long)]
+        application: String,
+
+        /// Template name (defaults to active default template)
+        #[arg(long)]
+        template: Option<String>,
+
+        /// Destination path for the rendered PDF
+        #[arg(long)]
+        out: PathBuf,
+    },
 }
 
 #[tokio::main]
@@ -42,6 +63,12 @@ async fn main() -> ExitCode {
     match cli.command {
         Some(Commands::Import { file }) => run_import(file).await,
         Some(Commands::Export { file }) => run_export(file).await,
+        Some(Commands::Render {
+            selection,
+            application,
+            template,
+            out,
+        }) => run_render(selection, application, template, out).await,
         None => {
             if cli.mcp {
                 eprintln!("MCP mode not yet implemented");
@@ -150,5 +177,128 @@ async fn run_export(file: PathBuf) -> ExitCode {
     }
 
     println!("Exported vault to {}", file.display());
+    ExitCode::SUCCESS
+}
+
+async fn run_render(
+    selection_file: PathBuf,
+    application_id: String,
+    template_name: Option<String>,
+    out_file: PathBuf,
+) -> ExitCode {
+    let selection_json = match std::fs::read_to_string(&selection_file) {
+        Ok(s) => s,
+        Err(err) => {
+            eprintln!(
+                "Error reading selection file '{}': {}",
+                selection_file.display(),
+                err
+            );
+            return ExitCode::from(1);
+        }
+    };
+
+    let selection: Selection = match serde_json::from_str(&selection_json) {
+        Ok(s) => s,
+        Err(err) => {
+            eprintln!("Error parsing selection JSON: {}", err);
+            return ExitCode::from(1);
+        }
+    };
+
+    let paths = match QuirePaths::resolve() {
+        Ok(p) => p,
+        Err(err) => {
+            eprintln!("Internal error resolving quire paths: {}", err);
+            return ExitCode::from(2);
+        }
+    };
+
+    let pool = match init_pool(&paths).await {
+        Ok(p) => p,
+        Err(err) => {
+            eprintln!("Internal error initializing database pool: {}", err);
+            return ExitCode::from(2);
+        }
+    };
+
+    // Verify application exists (SPEC 11)
+    match get_application(&pool, &application_id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            eprintln!("Application '{}' not found", application_id);
+            return ExitCode::from(1);
+        }
+        Err(err) => {
+            eprintln!("Internal error retrieving application: {}", err);
+            return ExitCode::from(2);
+        }
+    }
+
+    // Load template source
+    let template_source = if let Some(name) = template_name {
+        match get_template_by_name(&pool, &name).await {
+            Ok(Some(tmpl)) => tmpl.typst_source,
+            Ok(None) => {
+                eprintln!("Template '{}' not found", name);
+                return ExitCode::from(1);
+            }
+            Err(err) => {
+                eprintln!("Internal error retrieving template: {}", err);
+                return ExitCode::from(2);
+            }
+        }
+    } else {
+        match get_default_template(&pool).await {
+            Ok(Some(tmpl)) => tmpl.typst_source,
+            Ok(None) => DEFAULT_TEMPLATE.to_string(),
+            Err(err) => {
+                eprintln!("Internal error retrieving default template: {}", err);
+                return ExitCode::from(2);
+            }
+        }
+    };
+
+    // Load vault snapshot
+    let snapshot = match VaultSnapshot::load(&pool).await {
+        Ok(s) => s,
+        Err(err) => {
+            eprintln!("Internal error loading vault snapshot: {}", err);
+            return ExitCode::from(2);
+        }
+    };
+
+    // Resolve selection against snapshot
+    let resolved_cv = resolve(&selection, &snapshot);
+
+    // Render PDF
+    let output = match render(&template_source, &resolved_cv) {
+        Ok(out) => out,
+        Err(err) => {
+            eprintln!("Render error: {}", err.message);
+            for diag in &err.diagnostics {
+                eprintln!("  {}", diag.message);
+            }
+            return ExitCode::from(1);
+        }
+    };
+
+    // Print any render warnings to stderr (CLI-1)
+    for w in &output.warnings {
+        eprintln!("Warning [{}]: {}", w.code, w.message);
+    }
+
+    // Write PDF to out_file
+    if let Err(err) = std::fs::write(&out_file, &output.pdf) {
+        eprintln!("Error writing PDF to '{}': {}", out_file.display(), err);
+        return ExitCode::from(1);
+    }
+
+    // CLI-1 / SPEC 11: Human output on stdout, prints page count
+    println!(
+        "Rendered {} page(s) to {}",
+        output.page_count,
+        out_file.display()
+    );
     ExitCode::SUCCESS
 }

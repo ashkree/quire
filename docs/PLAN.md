@@ -61,7 +61,7 @@ The order is deliberate: core and CLI first, MCP and agent next, GUI last. The t
 - [x] **T2.5 Reading-order test.** Extract text from each fixture PDF (dev dependency chosen here, record it) and compare with the resolved CV's text order.
   - Implements: RENDER-9
   - Done when: the test passes for all fixtures and fails if two sections are swapped in the template.
-- [ ] **T2.6 `quire render`.** CLI from SPEC 11.
+- [x] **T2.6 `quire render`.** CLI from SPEC 11.
   - Done when: rendering a fixture selection writes a PDF and prints the page count.
 
 ## M3 — Validation and drafts

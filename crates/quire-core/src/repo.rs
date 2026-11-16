@@ -1007,6 +1007,40 @@ pub async fn list_templates(pool: &SqlitePool) -> Result<Vec<Template>, CoreErro
     .map_err(CoreError::Database)
 }
 
+/// Retrieve a template by name.
+pub async fn get_template_by_name(
+    pool: &SqlitePool,
+    name: &str,
+) -> Result<Option<Template>, CoreError> {
+    sqlx::query_as::<_, Template>(
+        "SELECT id, name, typst_source, page_target, is_default, updated_at \
+         FROM templates WHERE name = ?",
+    )
+    .bind(name)
+    .fetch_optional(pool)
+    .await
+    .map_err(CoreError::Database)
+}
+
+// ---------------------------------------------------------------------------
+// Application Repository (SPEC 11)
+// ---------------------------------------------------------------------------
+
+/// Retrieve an application by ID.
+pub async fn get_application(
+    pool: &SqlitePool,
+    id: &str,
+) -> Result<Option<crate::models::Application>, CoreError> {
+    sqlx::query_as::<_, crate::models::Application>(
+        "SELECT id, company, role, source_url, jd_text, jd_fetched_at, status, created_at, updated_at \
+         FROM applications WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+    .map_err(CoreError::Database)
+}
+
 // ---------------------------------------------------------------------------
 // DB-6 Helpers: Reference Checks against artifacts.selection_json
 // ---------------------------------------------------------------------------
