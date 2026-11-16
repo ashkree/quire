@@ -37,6 +37,12 @@ pub enum RunEvent {
     Finished,
 }
 
+pub mod claude;
+pub mod orchestration;
+
+pub use claude::*;
+pub use orchestration::*;
+
 /// Errors that can occur during agent runner execution (SPEC 10.1).
 #[derive(Debug, thiserror::Error)]
 pub enum AgentError {
@@ -46,11 +52,14 @@ pub enum AgentError {
     #[error("Not logged in: {0}")]
     NotLoggedIn(String),
 
-    #[error("Agent run timed out after {0} seconds")]
-    TimedOut(u64),
+    #[error("Agent run timed out after {timeout_secs} seconds")]
+    TimedOut {
+        timeout_secs: u64,
+        stderr_tail: Option<String>,
+    },
 
     #[error("Agent run cancelled")]
-    Cancelled,
+    Cancelled { stderr_tail: Option<String> },
 
     #[error("Agent process failed with exit code {exit_code:?}: {stderr}")]
     ProcessFailed {

@@ -80,7 +80,20 @@ Reason: Noto Sans provides clean, professional typography and complete coverage 
 Typst 0.15.1 and `typst-as-lib 0.17.0` verified to parse JSON inputs via `#let cv = json(bytes(sys.inputs.cv_json))`.
 Passing data via `sys.inputs.cv_json` provides structured nested dictionaries and arrays, correctly interprets JSON `null` values as Typst `none`, and preserves special characters (including `#`, `$`, `%`, `&`, `*`, `_`, `\`, `<tag>`) without escaping or string interpolation (`INV-3`, `RENDER-2`). Tested across `full.json`, `minimal.json`, and `special-chars.json` fixtures.
 
-**D-019 Claude Code version and flags verified** (pending, PLAN T5.4)
+**D-019 Claude Code version and flags verified** (2026-11-16, accepted)
+`ClaudeRunner` invocation flags verified against `claude --version` `2.1.325 (Claude Code)`:
+- `-p <prompt>` (print response and exit)
+- `--mcp-config <inline_json>` (configure MCP stdio servers inline without modifying user config)
+- `--strict-mcp-config` (only use specified MCP config)
+- `--allowedTools <comma_separated_tools>` (restrict tool invocation to vault/application read tools)
+- `--permission-mode dontAsk` (auto-approve tools without terminal interactive prompt)
+- `--append-system-prompt <prompt>` (system instructions from assets/prompts/system.md)
+- `--output-format json` (output envelope JSON with structured_output, is_error, total_cost_usd, model)
+- `--json-schema <selection_schema>` (strict selection schema enforcement)
+- `--max-budget-usd <budget>` (cost limit per run)
+- `--model <model>` (optional model override)
+- `--bare` (optional bare execution mode bypassing user plugins and hooks)
+Reason: guarantees headless non-interactive agent execution producing schema-conformant structured selections while enforcing read-only MCP access.
 
 **D-020 PDF text extraction dev-dependency** (2026-11-16, accepted)
 `pdf-extract = "=0.12.1"` is chosen as the PDF text extraction library for verifying reading order in tests (`RENDER-9`, PLAN T2.5).

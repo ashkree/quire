@@ -1087,6 +1087,73 @@ pub async fn get_artifact(
     .map_err(CoreError::Database)
 }
 
+pub async fn insert_agent_run(
+    pool: &SqlitePool,
+    id: &str,
+    application_id: &str,
+    runner: &str,
+    model: Option<&str>,
+    started_at: &str,
+) -> Result<crate::models::AgentRun, CoreError> {
+    sqlx::query(
+        "INSERT INTO agent_runs (id, application_id, runner, model, state, started_at, ended_at, cost_usd, error, stderr_tail) \
+         VALUES (?, ?, ?, ?, 'running', ?, NULL, NULL, NULL, NULL)",
+    )
+    .bind(id)
+    .bind(application_id)
+    .bind(runner)
+    .bind(model)
+    .bind(started_at)
+    .execute(pool)
+    .await
+    .map_err(CoreError::Database)?;
+
+    get_agent_run(pool, id)
+        .await?
+        .ok_or_else(|| CoreError::NotFound(format!("agent_run '{id}'")))
+}
+
+pub async fn update_agent_run(
+    pool: &SqlitePool,
+    id: &str,
+    state: crate::models::AgentRunState,
+    ended_at: &str,
+    cost_usd: Option<f64>,
+    error: Option<&str>,
+    stderr_tail: Option<&str>,
+) -> Result<(), CoreError> {
+    sqlx::query(
+        "UPDATE agent_runs \
+         SET state = ?, ended_at = ?, cost_usd = ?, error = ?, stderr_tail = ? \
+         WHERE id = ?",
+    )
+    .bind(state.as_str())
+    .bind(ended_at)
+    .bind(cost_usd)
+    .bind(error)
+    .bind(stderr_tail)
+    .bind(id)
+    .execute(pool)
+    .await
+    .map_err(CoreError::Database)?;
+
+    Ok(())
+}
+
+pub async fn get_agent_run(
+    pool: &SqlitePool,
+    id: &str,
+) -> Result<Option<crate::models::AgentRun>, CoreError> {
+    sqlx::query_as::<_, crate::models::AgentRun>(
+        "SELECT id, application_id, runner, model, state, started_at, ended_at, cost_usd, error, stderr_tail \
+         FROM agent_runs WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+    .map_err(CoreError::Database)
+}
+
 // ---------------------------------------------------------------------------
 // DB-6 Helpers: Reference Checks against artifacts.selection_json
 // ---------------------------------------------------------------------------

@@ -116,3 +116,34 @@ claude --mcp-config '{"mcpServers":{"quire":{"command":"/home/mave/Documents/pro
 claude mcp remove quire
 rm -rf "$QUIRE_DATA_DIR"
 ```
+
+---
+
+## 2. Claude Runner CLI Orchestration Verification (T5.4)
+
+- **Claude Code Version**: `2.1.325 (Claude Code)`
+- **Platform**: Linux (x86_64)
+
+### Purpose
+Verify that `ClaudeRunner` executes a headless agent run against a real Claude Code installation, successfully reads vault data via inline `quire --mcp`, selects relevant highlights verbatim, and orchestrates draft artifact creation.
+
+### Procedure
+1. Create a clean test data directory:
+   ```bash
+   export QUIRE_DATA_DIR="$(mktemp -d /tmp/quire-orch-XXXXXX)"
+   target/debug/quire import tests/fixtures/vault/full.toml
+   ```
+2. Add a new job application:
+   ```bash
+   APP_ID=$(target/debug/quire app add --company "Acme Distributed" --role "Rust Engineer" --jd-file tests/fixtures/text/sample_jd.txt)
+   echo "Application ID: $APP_ID"
+   ```
+3. Run the agent orchestration pipeline:
+   ```bash
+   target/debug/quire generate "$APP_ID"
+   ```
+4. Verify:
+   - Output contains created artifact ID and warning list.
+   - `agent_runs` table has row with `state = 'succeeded'` and `cost_usd`.
+   - `artifacts` table has a new version 1 draft artifact with `created_by = 'claude'`.
+
