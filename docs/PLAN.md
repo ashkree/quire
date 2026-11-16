@@ -75,7 +75,7 @@ The order is deliberate: core and CLI first, MCP and agent next, GUI last. The t
 - [x] **T3.3 Draft pipeline.** One function used by both MCP and agent runs: validate, resolve, render, VAL-6, insert draft with the next version, in one transaction. Includes the MCP-10 duplicate check.
   - Implements: VAL-6, MCP-9, MCP-10, INV-2
   - Done when: a render error inserts nothing; an identical resubmission returns the existing draft.
-- [ ] **T3.4 Finalise and export.** `quire finalise` and `quire artifact export`, with the export copy from SET-1 and SET-2.
+- [x] **T3.4 Finalise and export.** `quire finalise` and `quire artifact export`, with the export copy from SET-1 and SET-2.
   - Implements: INV-1, INV-5, SET-1, SET-2
   - Done when: finalising twice fails cleanly; a failed copy leaves the artifact final; file names with `/` and `:` are sanitised.
 

@@ -54,6 +54,29 @@ enum Commands {
         #[arg(long)]
         out: PathBuf,
     },
+    /// Mark a draft artifact final, updating application status to drafted and exporting PDF (SPEC 11, SET-1)
+    Finalise {
+        /// ID of the artifact to finalise
+        artifact_id: String,
+    },
+    /// Artifact operations (SPEC 11)
+    Artifact {
+        #[command(subcommand)]
+        command: ArtifactCommands,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum ArtifactCommands {
+    /// Export stored PDF bytes for an artifact to a file (SPEC 11)
+    Export {
+        /// ID of the artifact to export
+        artifact_id: String,
+
+        /// Destination path for the PDF file
+        #[arg(long)]
+        out: PathBuf,
+    },
 }
 
 #[tokio::main]
@@ -69,6 +92,12 @@ async fn main() -> ExitCode {
             template,
             out,
         }) => run_render(selection, application, template, out).await,
+        Some(Commands::Finalise { artifact_id }) => run_finalise(artifact_id).await,
+        Some(Commands::Artifact { command }) => match command {
+            ArtifactCommands::Export { artifact_id, out } => {
+                run_artifact_export(artifact_id, out).await
+            }
+        },
         None => {
             if cli.mcp {
                 eprintln!("MCP mode not yet implemented");
@@ -328,4 +357,81 @@ async fn run_render(
         out_file.display()
     );
     ExitCode::SUCCESS
+}
+
+async fn run_finalise(artifact_id: String) -> ExitCode {
+    let paths = match QuirePaths::resolve() {
+        Ok(p) => p,
+        Err(err) => {
+            eprintln!("Internal error resolving quire paths: {}", err);
+            return ExitCode::from(2);
+        }
+    };
+    let pool = match init_pool(&paths).await {
+        Ok(p) => p,
+        Err(err) => {
+            eprintln!("Internal error initializing database pool: {}", err);
+            return ExitCode::from(2);
+        }
+    };
+
+    match quire_core::finalise_artifact(&pool, &artifact_id, None).await {
+        Ok(res) => {
+            println!(
+                "Finalised artifact {} for application {}",
+                res.artifact.id, res.artifact.application_id
+            );
+            if let Some(path) = res.exported_path {
+                println!("Exported PDF to {}", path.display());
+            }
+            if let Some(warning) = res.export_warning {
+                eprintln!("Warning: {}", warning);
+            }
+            ExitCode::SUCCESS
+        }
+        Err(CoreError::NotFound(msg)) => {
+            eprintln!("Not found: {}", msg);
+            ExitCode::from(1)
+        }
+        Err(CoreError::Validation(msg)) => {
+            eprintln!("Validation error: {}", msg);
+            ExitCode::from(1)
+        }
+        Err(err) => {
+            eprintln!("Internal error: {}", err);
+            ExitCode::from(2)
+        }
+    }
+}
+
+async fn run_artifact_export(artifact_id: String, out: PathBuf) -> ExitCode {
+    let paths = match QuirePaths::resolve() {
+        Ok(p) => p,
+        Err(err) => {
+            eprintln!("Internal error resolving quire paths: {}", err);
+            return ExitCode::from(2);
+        }
+    };
+    let pool = match init_pool(&paths).await {
+        Ok(p) => p,
+        Err(err) => {
+            eprintln!("Internal error initializing database pool: {}", err);
+            return ExitCode::from(2);
+        }
+    };
+
+    match quire_core::export_artifact_pdf(&pool, &artifact_id, &out).await {
+        Ok(bytes_written) => {
+            println!("Exported {} bytes to {}", bytes_written, out.display());
+            ExitCode::SUCCESS
+        }
+        Err(CoreError::NotFound(msg)) => {
+            eprintln!("Not found: {}", msg);
+            ExitCode::from(1)
+        }
+        Err(err) => {
+            eprintln!("Error exporting artifact: {}", err);
+            ExitCode::from(1)
+        }
+    }
 }

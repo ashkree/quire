@@ -1,4 +1,7 @@
-//! Transactional draft generation pipeline (SPEC 9.1, MCP-9, MCP-10, VAL-6).
+//! Transactional draft generation pipeline (SPEC 9.1, MCP-9, MCP-10, VAL-6)
+//! and artifact finalisation & export (SPEC 11, SPEC 14, SET-1, SET-2, INV-1, INV-5).
+
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -6,9 +9,9 @@ use sqlx::SqlitePool;
 
 use crate::db::DEFAULT_TEMPLATE;
 use crate::error::CoreError;
-use crate::models::{new_id, now_rfc3339, Artifact, ArtifactState};
+use crate::models::{new_id, now_rfc3339, ApplicationStatus, Artifact, ArtifactState};
 use crate::render::{render, RenderError, Warning};
-use crate::repo::{get_application, get_default_template, get_template};
+use crate::repo::{get_application, get_artifact, get_default_template, get_template};
 use crate::resolve::resolve;
 use crate::selection::{Selection, ValidationError};
 use crate::snapshot::VaultSnapshot;
@@ -22,6 +25,35 @@ fn sha256_hex(data: &[u8]) -> String {
     hasher.update(data);
     let hash_bytes = hasher.finalize();
     hash_bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Sanitize an export file name according to SET-2.
+///
+/// Replaces `/ \ : * ? " < > |` and ASCII control characters with `-`,
+/// and truncates to at most 150 characters while preserving the `.pdf` extension.
+pub fn sanitize_export_filename(full_name: &str, company: &str, role: &str) -> String {
+    let raw = format!("{full_name} - {company} - {role}");
+    let mut sanitized: String = raw
+        .chars()
+        .map(|c| {
+            if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect();
+
+    // Ensure total filename with ".pdf" is at most 150 characters
+    const MAX_TOTAL: usize = 150;
+    const EXT: &str = ".pdf";
+    let max_base = MAX_TOTAL - EXT.len(); // 146
+
+    if sanitized.chars().count() > max_base {
+        sanitized = sanitized.chars().take(max_base).collect();
+    }
+
+    format!("{sanitized}{EXT}")
 }
 
 /// Input parameters for submitting a CV draft.
@@ -40,6 +72,14 @@ pub struct SubmitDraftResult {
     pub artifact: Artifact,
     pub warnings: Vec<Warning>,
     pub reused_existing: bool,
+}
+
+/// Result of finalising an artifact (SPEC 11, SET-1).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FinaliseResult {
+    pub artifact: Artifact,
+    pub exported_path: Option<PathBuf>,
+    pub export_warning: Option<String>,
 }
 
 /// Errors that can occur during draft pipeline execution.
@@ -251,6 +291,138 @@ pub async fn submit_draft(
     })
 }
 
+/// Marks a draft artifact final, sets application status to drafted if it was new,
+/// and copies the PDF bytes to export_dir with a sanitized filename (SPEC 11, SET-1, SET-2, INV-1, INV-5).
+///
+/// A failed file copy is reported in `export_warning` but does not undo the database finalisation.
+pub async fn finalise_artifact(
+    pool: &SqlitePool,
+    artifact_id: &str,
+    export_dir: Option<&Path>,
+) -> Result<FinaliseResult, CoreError> {
+    // 1. Fetch artifact
+    let artifact = get_artifact(pool, artifact_id)
+        .await?
+        .ok_or_else(|| CoreError::NotFound(format!("artifact '{artifact_id}'")))?;
+
+    if artifact.state == ArtifactState::Final {
+        return Err(CoreError::Validation(format!(
+            "artifact '{artifact_id}' is already final (INV-5)"
+        )));
+    }
+
+    // 2. Fetch application
+    let app = get_application(pool, &artifact.application_id)
+        .await?
+        .ok_or_else(|| CoreError::NotFound(format!("application '{}'", artifact.application_id)))?;
+
+    // 3. Fetch full_name from profile
+    let full_name: Option<String> =
+        sqlx::query_scalar("SELECT full_name FROM profile WHERE id = 1")
+            .fetch_optional(pool)
+            .await
+            .map_err(CoreError::Database)?;
+    let full_name = full_name.unwrap_or_else(|| "CV".to_string());
+
+    // 4. Update database atomically
+    let mut tx = pool.begin().await.map_err(CoreError::Database)?;
+    let finalised_at = now_rfc3339();
+
+    // Mark artifact final
+    let rows_affected = sqlx::query(
+        "UPDATE artifacts SET state = 'final', finalised_at = ? WHERE id = ? AND state = 'draft'",
+    )
+    .bind(&finalised_at)
+    .bind(artifact_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(CoreError::Database)?
+    .rows_affected();
+
+    if rows_affected == 0 {
+        return Err(CoreError::Validation(format!(
+            "artifact '{artifact_id}' is not in draft state or already finalised"
+        )));
+    }
+
+    // Update application status to 'drafted' if it was 'new'
+    if app.status == ApplicationStatus::New {
+        let now = now_rfc3339();
+        sqlx::query(
+            "UPDATE applications SET status = 'drafted', updated_at = ? WHERE id = ? AND status = 'new'",
+        )
+        .bind(&now)
+        .bind(&app.id)
+        .execute(&mut *tx)
+        .await
+        .map_err(CoreError::Database)?;
+    }
+
+    tx.commit().await.map_err(CoreError::Database)?;
+
+    // 5. Fetch updated artifact
+    let mut updated_artifact = artifact;
+    updated_artifact.state = ArtifactState::Final;
+    updated_artifact.finalised_at = Some(finalised_at);
+
+    // 6. Copy PDF to export directory (SET-1, SET-2)
+    let default_export_dir = crate::paths::QuirePaths::resolve()
+        .map(|p| p.data_dir.join("exports"))
+        .unwrap_or_else(|_| PathBuf::from("exports"));
+    let target_dir = export_dir.unwrap_or(&default_export_dir);
+
+    let filename = sanitize_export_filename(&full_name, &app.company, &app.role);
+    let dest_path = target_dir.join(&filename);
+
+    let (exported_path, export_warning) = match std::fs::create_dir_all(target_dir) {
+        Ok(_) => match std::fs::write(&dest_path, &updated_artifact.pdf_bytes) {
+            Ok(_) => (Some(dest_path), None),
+            Err(e) => (
+                None,
+                Some(format!(
+                    "Failed to write exported PDF to '{}': {}",
+                    dest_path.display(),
+                    e
+                )),
+            ),
+        },
+        Err(e) => (
+            None,
+            Some(format!(
+                "Failed to create export directory '{}': {}",
+                target_dir.display(),
+                e
+            )),
+        ),
+    };
+
+    Ok(FinaliseResult {
+        artifact: updated_artifact,
+        exported_path,
+        export_warning,
+    })
+}
+
+/// Export the stored PDF bytes of an artifact directly to a specified file (SPEC 11).
+pub async fn export_artifact_pdf(
+    pool: &SqlitePool,
+    artifact_id: &str,
+    out_path: &Path,
+) -> Result<usize, CoreError> {
+    let artifact = get_artifact(pool, artifact_id)
+        .await?
+        .ok_or_else(|| CoreError::NotFound(format!("artifact '{artifact_id}'")))?;
+
+    if let Some(parent) = out_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+
+    std::fs::write(out_path, &artifact.pdf_bytes)?;
+    Ok(artifact.pdf_bytes.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -262,7 +434,7 @@ mod tests {
     use crate::vault_toml::import_vault_from_toml;
     use tempfile::tempdir;
 
-    async fn setup_test_db() -> (sqlx::SqlitePool, Application) {
+    async fn setup_test_db() -> (tempfile::TempDir, sqlx::SqlitePool, Application) {
         let dir = tempdir().expect("tempdir");
         std::env::set_var("QUIRE_DATA_DIR", dir.path());
         let paths = QuirePaths::resolve().expect("paths");
@@ -297,12 +469,12 @@ mod tests {
         .await
         .expect("application");
 
-        (pool, app)
+        (dir, pool, app)
     }
 
     #[tokio::test]
     async fn test_pipeline_valid_selection_creates_version_1_draft() {
-        let (pool, app) = setup_test_db().await;
+        let (_dir, pool, app) = setup_test_db().await;
         let sel_str = include_str!("../../../tests/fixtures/selection/full.json");
         let selection = parse_selection_from_str(sel_str).unwrap();
 
@@ -329,7 +501,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_pipeline_mcp_10_identical_resubmission_returns_existing_draft() {
-        let (pool, app) = setup_test_db().await;
+        let (_dir, pool, app) = setup_test_db().await;
         let sel_str = include_str!("../../../tests/fixtures/selection/full.json");
         let selection = parse_selection_from_str(sel_str).unwrap();
 
@@ -378,7 +550,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_pipeline_render_error_inserts_nothing() {
-        let (pool, app) = setup_test_db().await;
+        let (_dir, pool, app) = setup_test_db().await;
         let sel_str = include_str!("../../../tests/fixtures/selection/full.json");
         let selection = parse_selection_from_str(sel_str).unwrap();
 
@@ -430,7 +602,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_pipeline_val_6_over_page_target_warning() {
-        let (pool, app) = setup_test_db().await;
+        let (_dir, pool, app) = setup_test_db().await;
         let sel_str = include_str!("../../../tests/fixtures/selection/full.json");
         let selection = parse_selection_from_str(sel_str).unwrap();
 
@@ -466,5 +638,182 @@ mod tests {
             "Expected OVER_PAGE_TARGET warning, got: {:?}",
             res.warnings
         );
+    }
+
+    #[test]
+    fn test_sanitize_export_filename_set_2() {
+        let name = sanitize_export_filename(
+            "Jane/Doe:Analyst",
+            "Acme\\Corp*<Global>",
+            "Senior?\"Lead\"|Role\x00\x1f",
+        );
+        assert_eq!(
+            name,
+            "Jane-Doe-Analyst - Acme-Corp--Global- - Senior--Lead--Role--.pdf"
+        );
+        assert!(!name.contains('/'));
+        assert!(!name.contains('\\'));
+        assert!(!name.contains(':'));
+        assert!(!name.contains('*'));
+        assert!(!name.contains('?'));
+        assert!(!name.contains('"'));
+        assert!(!name.contains('<'));
+        assert!(!name.contains('>'));
+        assert!(!name.contains('|'));
+
+        // Truncation to 150 chars
+        let long_name =
+            sanitize_export_filename(&"A".repeat(100), &"B".repeat(100), &"C".repeat(100));
+        assert_eq!(long_name.len(), 150);
+        assert!(long_name.ends_with(".pdf"));
+    }
+
+    #[tokio::test]
+    async fn test_finalise_artifact_updates_state_and_copies_pdf() {
+        let (_dir, pool, app) = setup_test_db().await;
+        let sel_str = include_str!("../../../tests/fixtures/selection/full.json");
+        let selection = parse_selection_from_str(sel_str).unwrap();
+
+        let draft_res = submit_draft(
+            &pool,
+            SubmitDraftInput {
+                application_id: app.id.clone(),
+                selection,
+                template_id: None,
+                created_by: "test".to_string(),
+                run_id: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        let export_dir = tempdir().unwrap();
+        let fin_res = finalise_artifact(&pool, &draft_res.artifact.id, Some(export_dir.path()))
+            .await
+            .expect("finalise_artifact must succeed");
+
+        assert_eq!(fin_res.artifact.state, ArtifactState::Final);
+        assert!(fin_res.artifact.finalised_at.is_some());
+        assert!(fin_res.export_warning.is_none());
+        assert!(fin_res.exported_path.is_some());
+
+        let exported_file = fin_res.exported_path.unwrap();
+        assert!(exported_file.exists());
+        let exported_bytes = std::fs::read(&exported_file).unwrap();
+        assert_eq!(exported_bytes, draft_res.artifact.pdf_bytes);
+
+        // Verify application status changed from 'new' to 'drafted'
+        let updated_app = get_application(&pool, &app.id).await.unwrap().unwrap();
+        assert_eq!(updated_app.status, ApplicationStatus::Drafted);
+    }
+
+    #[tokio::test]
+    async fn test_finalising_twice_fails_cleanly_inv_5() {
+        let (_dir, pool, app) = setup_test_db().await;
+        let sel_str = include_str!("../../../tests/fixtures/selection/full.json");
+        let selection = parse_selection_from_str(sel_str).unwrap();
+
+        let draft_res = submit_draft(
+            &pool,
+            SubmitDraftInput {
+                application_id: app.id.clone(),
+                selection,
+                template_id: None,
+                created_by: "test".to_string(),
+                run_id: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        let export_dir = tempdir().unwrap();
+        finalise_artifact(&pool, &draft_res.artifact.id, Some(export_dir.path()))
+            .await
+            .expect("first finalise succeeds");
+
+        // Second finalise call must fail cleanly
+        let err = finalise_artifact(&pool, &draft_res.artifact.id, Some(export_dir.path()))
+            .await
+            .expect_err("second finalise must fail");
+
+        match err {
+            CoreError::Validation(msg) => {
+                assert!(msg.contains("already final"));
+            }
+            other => panic!("Expected CoreError::Validation, got {:?}", other),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_failed_export_copy_leaves_artifact_final_set_1() {
+        let (_dir, pool, app) = setup_test_db().await;
+        let sel_str = include_str!("../../../tests/fixtures/selection/full.json");
+        let selection = parse_selection_from_str(sel_str).unwrap();
+
+        let draft_res = submit_draft(
+            &pool,
+            SubmitDraftInput {
+                application_id: app.id.clone(),
+                selection,
+                template_id: None,
+                created_by: "test".to_string(),
+                run_id: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        // Use a path that is blocked by an existing file (cannot be a directory)
+        let block_dir = tempdir().unwrap();
+        let blocker_file = block_dir.path().join("blocked_path");
+        std::fs::write(&blocker_file, b"not a directory").unwrap();
+        let bad_export_dir = blocker_file.join("sub_exports");
+
+        let fin_res = finalise_artifact(&pool, &draft_res.artifact.id, Some(&bad_export_dir))
+            .await
+            .expect("finalise_artifact still returns Ok even if file copy fails (SET-1)");
+
+        assert_eq!(fin_res.artifact.state, ArtifactState::Final);
+        assert!(fin_res.export_warning.is_some());
+        assert!(fin_res.exported_path.is_none());
+
+        // Verify artifact is final in the database!
+        let db_artifact = get_artifact(&pool, &draft_res.artifact.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(db_artifact.state, ArtifactState::Final);
+        assert!(db_artifact.finalised_at.is_some());
+    }
+
+    #[tokio::test]
+    async fn test_export_artifact_pdf_writes_stored_bytes() {
+        let (_dir, pool, app) = setup_test_db().await;
+        let sel_str = include_str!("../../../tests/fixtures/selection/full.json");
+        let selection = parse_selection_from_str(sel_str).unwrap();
+
+        let draft_res = submit_draft(
+            &pool,
+            SubmitDraftInput {
+                application_id: app.id.clone(),
+                selection,
+                template_id: None,
+                created_by: "test".to_string(),
+                run_id: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        let out_dir = tempdir().unwrap();
+        let out_file = out_dir.path().join("custom_exported.pdf");
+
+        let bytes_written = export_artifact_pdf(&pool, &draft_res.artifact.id, &out_file)
+            .await
+            .expect("export_artifact_pdf must succeed");
+
+        assert_eq!(bytes_written, draft_res.artifact.pdf_bytes.len());
+        let read_bytes = std::fs::read(&out_file).unwrap();
+        assert_eq!(read_bytes, draft_res.artifact.pdf_bytes);
     }
 }
