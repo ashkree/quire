@@ -5477,6 +5477,7 @@ dependencies = [
  "quire-mcp",
  "readability",
  "reqwest",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-appender",

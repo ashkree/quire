@@ -38,7 +38,7 @@ The order is deliberate: core and CLI first, MCP and agent next, GUI last. The t
 - [x] **T1.3 Seed default template.** Embed `assets/templates/default.typ` (a placeholder is fine until T2.3) and insert it as default on a fresh database.
   - Implements: DB-11
   - Done when: a fresh database has exactly one default template.
-- [ ] **T1.4 TOML import and export.** Format from SPEC 6. Add `quire import` and `quire export`.
+- [x] **T1.4 TOML import and export.** Format from SPEC 6. Add `quire import` and `quire export`.
   - Implements: VAULT-1, VAULT-2, VAULT-3, VAULT-4, CLI-1
   - Done when: `tests/fixtures/vault/full.toml` round-trips unchanged, an invalid file changes nothing and reports each error's location, and VAULT-4 has a test.
 - [ ] **T1.5 Vault snapshot.** `VaultSnapshot`: an in-memory, read-only copy of the non-archived vault, loaded in one transaction. Validation, resolve and MCP reads all use it.

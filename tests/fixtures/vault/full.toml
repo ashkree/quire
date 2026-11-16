@@ -1,0 +1,65 @@
+[profile]
+full_name = "Alex Mercer"
+email = "alex.mercer@example.com"
+phone = "+1 555 019 2834"
+location = "San Francisco, CA"
+headline = "Distributed Systems Engineer"
+
+[[links]]
+label = "GitHub"
+url = "https://github.com/alexmercer"
+
+[[links]]
+label = "LinkedIn"
+url = "https://www.linkedin.com/in/alexmercer"
+
+[[tags]]
+slug = "distributed-systems"
+label = "Distributed Systems"
+
+[[tags]]
+slug = "rust"
+label = "Rust"
+
+[[skills]]
+name = "Rust"
+category = "Languages"
+
+[[skills]]
+name = "SQLite"
+category = "Databases"
+
+[[entries]]
+id = "019335a0-1000-7000-8000-000000000001"
+kind = "experience"
+title = "Senior Systems Engineer"
+organisation = "Acme Cloud"
+location = "San Francisco, CA"
+start = "2023-01"
+end = "2025-06"
+tags = [{ slug = "distributed-systems", weight = 9, rationale = "Architected consensus protocol" }, { slug = "rust", weight = 8, rationale = "Core implementation language" }]
+
+[[entries.highlights]]
+id = "019335a0-1000-7000-8000-000000000002"
+body = "Designed a multi-raft storage engine in Rust that improved tail latency by 45%."
+tags = [{ slug = "distributed-systems", weight = 9 }, { slug = "rust", weight = 8 }]
+
+[[entries.highlights]]
+id = "019335a0-1000-7000-8000-000000000003"
+body = "Automated chaos engineering pipeline reducing production incidents by 30%."
+tags = [{ slug = "distributed-systems", weight = 6 }]
+
+[[entries]]
+id = "019335a0-2000-7000-8000-000000000001"
+kind = "education"
+title = "B.S. in Computer Science"
+organisation = "University of California, Berkeley"
+location = "Berkeley, CA"
+start = "2018-08"
+end = "2022-05"
+tags = [{ slug = "distributed-systems", weight = 7, rationale = "Undergraduate research in networking" }]
+
+[[entries.highlights]]
+id = "019335a0-2000-7000-8000-000000000002"
+body = "Published undergraduate paper on gossip protocols in peer-to-peer networks."
+tags = [{ slug = "distributed-systems", weight = 7 }]
