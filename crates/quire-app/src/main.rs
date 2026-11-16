@@ -59,10 +59,43 @@ enum Commands {
         /// ID of the artifact to finalise
         artifact_id: String,
     },
+    /// Manage job applications (SPEC 11)
+    App {
+        #[command(subcommand)]
+        command: AppCommands,
+    },
     /// Artifact operations (SPEC 11)
     Artifact {
         #[command(subcommand)]
         command: ArtifactCommands,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum AppCommands {
+    /// Add a new job application (SPEC 11, INTAKE-1, INTAKE-5, INTAKE-6)
+    Add {
+        /// Company name
+        #[arg(long)]
+        company: String,
+
+        /// Role / job title
+        #[arg(long)]
+        role: String,
+
+        /// Path to file containing job description text
+        #[arg(long)]
+        jd_file: Option<PathBuf>,
+
+        /// Source URL of the job posting
+        #[arg(long)]
+        url: Option<String>,
+    },
+    /// List all job applications (SPEC 11, CLI-2)
+    List {
+        /// Output as JSON array
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -98,6 +131,15 @@ async fn main() -> ExitCode {
             out,
         }) => run_render(selection, application, template, out).await,
         Some(Commands::Finalise { artifact_id }) => run_finalise(artifact_id).await,
+        Some(Commands::App { command }) => match command {
+            AppCommands::Add {
+                company,
+                role,
+                jd_file,
+                url,
+            } => run_app_add(company, role, jd_file, url).await,
+            AppCommands::List { json } => run_app_list(json).await,
+        },
         Some(Commands::Artifact { command }) => match command {
             ArtifactCommands::Export { artifact_id, out } => {
                 run_artifact_export(artifact_id, out).await
@@ -466,6 +508,116 @@ async fn run_artifact_export(artifact_id: String, out: PathBuf) -> ExitCode {
         Err(err) => {
             eprintln!("Error exporting artifact: {}", err);
             ExitCode::from(1)
+        }
+    }
+}
+
+async fn run_app_add(
+    company: String,
+    role: String,
+    jd_file: Option<PathBuf>,
+    url: Option<String>,
+) -> ExitCode {
+    if jd_file.is_none() && url.is_none() {
+        eprintln!("Error: either --jd-file <path> or --url <url> must be provided");
+        return ExitCode::from(1);
+    }
+
+    let jd_text = match jd_file {
+        Some(path) => match std::fs::read_to_string(&path) {
+            Ok(s) => s,
+            Err(err) => {
+                eprintln!("Error reading jd file '{}': {}", path.display(), err);
+                return ExitCode::from(1);
+            }
+        },
+        None => String::new(),
+    };
+
+    let paths = match QuirePaths::resolve() {
+        Ok(p) => p,
+        Err(err) => {
+            eprintln!("Internal error resolving quire paths: {}", err);
+            return ExitCode::from(2);
+        }
+    };
+    let pool = match init_pool(&paths).await {
+        Ok(p) => p,
+        Err(err) => {
+            eprintln!("Internal error initializing database pool: {}", err);
+            return ExitCode::from(2);
+        }
+    };
+
+    match quire_core::intake_application(&pool, &company, &role, &jd_text, url.as_deref()).await {
+        Ok(result) => {
+            for warning in result.warnings {
+                eprintln!("Warning: {}", warning);
+            }
+            println!("{}", result.application.id);
+            ExitCode::SUCCESS
+        }
+        Err(CoreError::Validation(msg)) => {
+            eprintln!("Validation error: {}", msg);
+            ExitCode::from(1)
+        }
+        Err(err) => {
+            eprintln!("Internal error: {}", err);
+            ExitCode::from(2)
+        }
+    }
+}
+
+async fn run_app_list(json: bool) -> ExitCode {
+    let paths = match QuirePaths::resolve() {
+        Ok(p) => p,
+        Err(err) => {
+            eprintln!("Internal error resolving quire paths: {}", err);
+            return ExitCode::from(2);
+        }
+    };
+    let pool = match init_pool(&paths).await {
+        Ok(p) => p,
+        Err(err) => {
+            eprintln!("Internal error initializing database pool: {}", err);
+            return ExitCode::from(2);
+        }
+    };
+
+    match quire_core::list_applications(&pool).await {
+        Ok(apps) => {
+            if json {
+                match serde_json::to_string_pretty(&apps) {
+                    Ok(json_str) => {
+                        println!("{}", json_str);
+                        ExitCode::SUCCESS
+                    }
+                    Err(err) => {
+                        eprintln!("Internal error serializing JSON: {}", err);
+                        ExitCode::from(2)
+                    }
+                }
+            } else {
+                if apps.is_empty() {
+                    println!("No applications found.");
+                } else {
+                    println!(
+                        "{:<36}  {:<20}  {:<24}  {:<10}  {:<8}",
+                        "ID", "COMPANY", "ROLE", "STATUS", "ARTIFACT"
+                    );
+                    for app in apps {
+                        println!(
+                            "{:<36}  {:<20}  {:<24}  {:<10}  {:<8}",
+                            app.id, app.company, app.role, app.status, app.latest_artifact_state
+                        );
+                    }
+                }
+                ExitCode::SUCCESS
+            }
+        }
+        Err(err) => {
+            eprintln!("Internal error: {}", err);
+            ExitCode::from(2)
         }
     }
 }

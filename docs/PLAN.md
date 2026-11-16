@@ -95,7 +95,7 @@ The order is deliberate: core and CLI first, MCP and agent next, GUI last. The t
 
 ## M5 — Orchestration
 
-- [ ] **T5.1 Applications CLI.** `quire app add` (paste via `--jd-file` only for now) and `quire app list`.
+- [x] **T5.1 Applications CLI.** `quire app add` (paste via `--jd-file` only for now) and `quire app list`.
   - Implements: INTAKE-1, INTAKE-5, INTAKE-6, CLI-2
   - Done when: tests cover truncation and duplicate-URL warnings.
 - [ ] **T5.2 Settings.** `settings.toml` load and save with defaults and unknown-key preservation.

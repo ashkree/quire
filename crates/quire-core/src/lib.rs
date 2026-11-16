@@ -2,6 +2,7 @@
 
 pub mod db;
 pub mod error;
+pub mod intake;
 pub mod models;
 pub mod paths;
 pub mod pipeline;
@@ -15,6 +16,7 @@ pub mod vault_toml;
 
 pub use db::{data_version, init_pool, seed_default_template, DEFAULT_TEMPLATE};
 pub use error::CoreError;
+pub use intake::*;
 pub use models::*;
 pub use paths::QuirePaths;
 pub use pipeline::*;
