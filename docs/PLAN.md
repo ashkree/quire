@@ -66,7 +66,7 @@ The order is deliberate: core and CLI first, MCP and agent next, GUI last. The t
 
 ## M3 — Validation and drafts
 
-- [ ] **T3.1 Selection type and schema.** `Selection` struct, embedded `selection.schema.json` from SPEC 7.1, and a test that the struct and the schema agree.
+- [x] **T3.1 Selection type and schema.** `Selection` struct, embedded `selection.schema.json` from SPEC 7.1, and a test that the struct and the schema agree.
   - Implements: VAL-1
   - Done when: a schema-valid fixture deserialises, and an extra field is rejected.
 - [ ] **T3.2 Validation.** `validate` as SPEC 7.2. Messages written for an agent to act on.
