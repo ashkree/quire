@@ -1,5 +1,6 @@
 pub mod log_rotator;
 pub mod review;
+pub mod run;
 
 use std::process::ExitCode;
 use std::time::Duration;
@@ -221,7 +222,7 @@ pub fn App() -> Element {
                                         div { class: "placeholder-screen", "Applications Screen (T6.4)" }
                                     },
                                     Tab::Run => rsx! {
-                                        div { class: "placeholder-screen", "Agent Run Screen (T6.3)" }
+                                        run::RunScreen {}
                                     },
                                     Tab::DraftReview => rsx! {
                                         review::DraftReviewScreen {}
@@ -726,6 +727,133 @@ body, html {
     display: flex;
     justify-content: flex-end;
     gap: 12px;
+}
+
+/* Run Screen Styles */
+.run-screen-view {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+}
+.card-subtitle {
+    font-size: 13px;
+    color: var(--text-secondary);
+    margin-bottom: 18px;
+    line-height: 1.5;
+}
+.run-controls-row {
+    display: flex;
+    gap: 20px;
+    align-items: flex-end;
+}
+.app-selector-group {
+    flex: 1;
+    margin-bottom: 0;
+}
+.run-buttons-group {
+    display: flex;
+    gap: 12px;
+}
+.run-status-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background-color: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    padding: 14px 20px;
+}
+.status-indicator-col, .elapsed-timer-col {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+}
+.status-label, .timer-label {
+    color: var(--text-muted);
+}
+.status-val {
+    font-weight: 600;
+}
+.timer-val {
+    font-weight: 700;
+    font-size: 16px;
+    color: var(--text-primary);
+}
+.font-mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+.text-accent {
+    color: var(--accent);
+}
+.text-success {
+    color: var(--success);
+}
+.text-danger {
+    color: var(--danger);
+}
+.pulsing {
+    animation: pulse 1.5s infinite;
+}
+@keyframes pulse {
+    0% { opacity: 1; }
+    50% { opacity: 0.5; }
+    100% { opacity: 1; }
+}
+.outcome-banner {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+.outcome-failure-content {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.stderr-console {
+    background-color: #0f1117;
+    border: 1px solid #7f1d1d;
+    border-radius: 4px;
+    padding: 10px;
+    font-family: ui-monospace, SFMono-Regular, monospace;
+    font-size: 11px;
+    color: #fca5a5;
+    max-height: 150px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    word-break: break-all;
+}
+.console-log-container {
+    background-color: #0b0d13;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    padding: 16px;
+    min-height: 220px;
+    max-height: 400px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.empty-log-msg {
+    color: var(--text-muted);
+    font-style: italic;
+    font-size: 13px;
+    margin: auto;
+}
+.console-line {
+    display: flex;
+    gap: 12px;
+    font-size: 12px;
+    line-height: 1.4;
+}
+.console-time {
+    color: var(--text-muted);
+    font-size: 11px;
+    flex-shrink: 0;
+}
+.console-desc {
+    color: #e2e8f0;
 }
 "#;
 

@@ -117,7 +117,7 @@ The order is deliberate: core and CLI first, MCP and agent next, GUI last. The t
   - Implements: ARCH-2, GUI-8, NFR-2
 - [x] **T6.2 Draft review.** Build this screen first.
   - Implements: GUI-4
-- [ ] **T6.3 Run screen.**
+- [x] **T6.3 Run screen.**
   - Implements: GUI-3
 - [ ] **T6.4 Applications screen.**
   - Implements: GUI-2
