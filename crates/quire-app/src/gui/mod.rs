@@ -2,6 +2,7 @@ pub mod applications;
 pub mod log_rotator;
 pub mod review;
 pub mod run;
+pub mod vault;
 
 use std::process::ExitCode;
 use std::time::Duration;
@@ -217,7 +218,7 @@ pub fn App() -> Element {
                             div { class: "screen-container",
                                 match active_tab() {
                                     Tab::Vault => rsx! {
-                                        div { class: "placeholder-screen", "Vault Editor (T6.5)" }
+                                        vault::VaultScreen {}
                                     },
                                     Tab::Applications => rsx! {
                                         applications::ApplicationsScreen {}
@@ -1033,6 +1034,223 @@ body, html {
 .empty-state-card h3 {
     color: var(--text-primary);
     margin-bottom: 8px;
+}
+
+/* Vault Editor Styles */
+.vault-screen-view {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+}
+.vault-subnav-bar {
+    display: flex;
+    gap: 8px;
+    border-bottom: 1px solid var(--border-color);
+    padding-bottom: 12px;
+}
+.subnav-btn {
+    padding: 8px 16px;
+    background: transparent;
+    border: none;
+    border-radius: var(--radius);
+    color: var(--text-secondary);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+.subnav-btn:hover {
+    background-color: var(--bg-secondary);
+    color: var(--text-primary);
+}
+.subnav-btn.active {
+    background-color: var(--bg-tertiary);
+    color: var(--accent);
+    font-weight: 600;
+}
+.profile-editor-layout {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+}
+.links-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-bottom: 18px;
+}
+.link-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 14px;
+    background-color: var(--bg-tertiary);
+    border-radius: var(--radius);
+}
+.link-info {
+    display: flex;
+    gap: 12px;
+    align-items: baseline;
+}
+.link-url {
+    font-size: 12px;
+    color: var(--text-muted);
+}
+.add-link-form {
+    padding-top: 14px;
+    border-top: 1px solid var(--border-color);
+}
+.subheading {
+    font-size: 13px;
+    font-weight: 600;
+    margin-bottom: 10px;
+    color: var(--text-secondary);
+}
+.entries-header-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+.add-entry-card {
+    border-color: var(--accent);
+}
+.entries-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+}
+.entry-item-card {
+    margin-bottom: 0;
+}
+.entry-card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 8px;
+}
+.entry-title-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+.badge-kind {
+    background-color: var(--bg-tertiary);
+    color: var(--accent);
+}
+.entry-title {
+    font-size: 15px;
+}
+.entry-org {
+    color: var(--text-secondary);
+    font-size: 14px;
+}
+.entry-meta-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+.meta-dot {
+    color: var(--text-muted);
+}
+.entry-desc {
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--text-secondary);
+    margin-bottom: 16px;
+}
+.highlights-subcontainer {
+    background-color: var(--bg-primary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    padding: 14px 18px;
+}
+.highlights-title {
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    margin-bottom: 12px;
+}
+.highlight-item-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+.highlight-item-row:last-of-type {
+    border-bottom: none;
+}
+.bullet-marker {
+    color: var(--accent);
+    font-size: 16px;
+}
+.hl-body {
+    flex: 1;
+    font-size: 13px;
+    line-height: 1.4;
+}
+.hl-controls {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+.btn-icon {
+    background: transparent;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    color: var(--text-secondary);
+    font-size: 10px;
+    padding: 3px 6px;
+    cursor: pointer;
+}
+.btn-icon:hover:not(:disabled) {
+    background-color: var(--bg-tertiary);
+    color: var(--text-primary);
+}
+.btn-icon:disabled {
+    opacity: 0.3;
+    cursor: not-allowed;
+}
+.add-hl-inline-form {
+    display: flex;
+    gap: 10px;
+    margin-top: 14px;
+}
+.hl-input {
+    flex: 1;
+}
+.skills-chips-container, .tags-chips-container {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 18px;
+}
+.skill-chip, .tag-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    background-color: var(--bg-tertiary);
+    border: 1px solid var(--border-color);
+    border-radius: 16px;
+    font-size: 12px;
+}
+.skill-cat {
+    color: var(--text-muted);
+    font-size: 11px;
+}
+.chip-delete-btn {
+    background: transparent;
+    border: none;
+    color: var(--text-muted);
+    cursor: pointer;
+    font-size: 12px;
+    padding: 0 2px;
+}
+.chip-delete-btn:hover {
+    color: var(--danger);
 }
 "#;
 
