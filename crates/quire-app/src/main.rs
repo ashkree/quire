@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use quire_agent::AgentRunner;
 use quire_core::{
     export_vault_to_toml, get_application, get_default_template, get_template_by_name,
     import_vault_from_toml, init_pool, render, resolve, CoreError, QuirePaths, Selection,
@@ -63,6 +64,21 @@ enum Commands {
     App {
         #[command(subcommand)]
         command: AppCommands,
+    },
+    /// Run the agent to generate a tailored CV draft for an application (SPEC 11, CLI-2)
+    Generate {
+        /// Application ID to generate CV for
+        application_id: String,
+
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Check system environment, database, fonts, templates, and agent availability (SPEC 11, CLI-2)
+    Doctor {
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
     },
     /// Artifact operations (SPEC 11)
     Artifact {
@@ -140,6 +156,11 @@ async fn main() -> ExitCode {
             } => run_app_add(company, role, jd_file, url).await,
             AppCommands::List { json } => run_app_list(json).await,
         },
+        Some(Commands::Generate {
+            application_id,
+            json,
+        }) => run_generate(application_id, json).await,
+        Some(Commands::Doctor { json }) => run_doctor(json).await,
         Some(Commands::Artifact { command }) => match command {
             ArtifactCommands::Export { artifact_id, out } => {
                 run_artifact_export(artifact_id, out).await
@@ -630,5 +651,260 @@ async fn run_app_list(json: bool) -> ExitCode {
             eprintln!("Internal error: {}", err);
             ExitCode::from(2)
         }
+    }
+}
+
+async fn run_generate(application_id: String, json: bool) -> ExitCode {
+    let paths = match QuirePaths::resolve() {
+        Ok(p) => p,
+        Err(err) => {
+            eprintln!("Internal error resolving quire paths: {}", err);
+            return ExitCode::from(2);
+        }
+    };
+    let pool = match init_pool(&paths).await {
+        Ok(p) => p,
+        Err(err) => {
+            eprintln!("Internal error initializing database pool: {}", err);
+            return ExitCode::from(2);
+        }
+    };
+    let settings = quire_core::Settings::load(&paths).unwrap_or_default();
+
+    // Verify application exists
+    match quire_core::get_application(&pool, &application_id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            eprintln!("Error: application '{}' not found", application_id);
+            return ExitCode::from(1);
+        }
+        Err(err) => {
+            eprintln!("Database error: {}", err);
+            return ExitCode::from(2);
+        }
+    }
+
+    let mut runner = quire_agent::ClaudeRunner::new()
+        .with_paths(paths.clone())
+        .with_settings(settings.clone());
+    if let Ok(cli_path) = std::env::var("QUIRE_CLAUDE_PATH") {
+        runner = runner.with_cli_path(cli_path);
+    }
+
+    let (tx, mut rx) = tokio::sync::mpsc::channel(32);
+    let cancel = tokio_util::sync::CancellationToken::new();
+
+    // Spawn progress handler to print events to stderr
+    let progress_handle = tokio::spawn(async move {
+        while let Some(ev) = rx.recv().await {
+            match ev {
+                quire_agent::RunEvent::Started => eprintln!("Progress: Agent run started"),
+                quire_agent::RunEvent::ToolCalled { name } => {
+                    eprintln!("Progress: Tool called: {}", name)
+                }
+                quire_agent::RunEvent::Message(msg) => eprintln!("Progress: {}", msg),
+                quire_agent::RunEvent::Finished => eprintln!("Progress: Agent run finished"),
+            }
+        }
+    });
+
+    let res = quire_agent::orchestrate_agent_run(
+        &runner,
+        &pool,
+        &paths,
+        &settings,
+        &application_id,
+        tx,
+        cancel,
+    )
+    .await;
+
+    let _ = progress_handle.await;
+
+    match res {
+        Ok(orch) => {
+            if let Some(artifact) = orch.artifact {
+                if json {
+                    let out = serde_json::json!({
+                        "artifact_id": artifact.id,
+                        "run_id": orch.run_id,
+                        "version": artifact.version,
+                        "page_count": artifact.page_count,
+                        "warnings": orch.warnings,
+                    });
+                    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+                } else {
+                    println!("{}", artifact.id);
+                    for w in &orch.warnings {
+                        println!("Warning: [{}] {}", w.code, w.message);
+                    }
+                }
+                ExitCode::SUCCESS
+            } else {
+                eprintln!("Error: run completed but no artifact was created");
+                ExitCode::from(1)
+            }
+        }
+        Err(err) => {
+            eprintln!("Generate failed: {}", err);
+            ExitCode::from(1)
+        }
+    }
+}
+
+async fn run_doctor(json: bool) -> ExitCode {
+    struct CheckResult {
+        name: &'static str,
+        passed: bool,
+        message: String,
+    }
+
+    let mut checks: Vec<CheckResult> = Vec::new();
+
+    // 1. Data and config directories
+    let paths_res = QuirePaths::resolve();
+    match &paths_res {
+        Ok(paths) => match paths.ensure_dirs() {
+            Ok(()) => checks.push(CheckResult {
+                name: "data_directory",
+                passed: true,
+                message: format!("Resolved at {}", paths.data_dir.display()),
+            }),
+            Err(e) => checks.push(CheckResult {
+                name: "data_directory",
+                passed: false,
+                message: format!("Failed to ensure directories: {}", e),
+            }),
+        },
+        Err(e) => checks.push(CheckResult {
+            name: "data_directory",
+            passed: false,
+            message: format!("Failed to resolve paths: {}", e),
+        }),
+    }
+
+    // 2. Database connection & version
+    if let Ok(ref paths) = paths_res {
+        match init_pool(paths).await {
+            Ok(p) => match quire_core::data_version(&p).await {
+                Ok(v) => {
+                    checks.push(CheckResult {
+                        name: "database",
+                        passed: true,
+                        message: format!(
+                            "Connected (data_version {}) at {}",
+                            v,
+                            paths.db_path.display()
+                        ),
+                    });
+                }
+                Err(e) => checks.push(CheckResult {
+                    name: "database",
+                    passed: false,
+                    message: format!("Database query error: {}", e),
+                }),
+            },
+            Err(e) => checks.push(CheckResult {
+                name: "database",
+                passed: false,
+                message: format!("Failed to init database: {}", e),
+            }),
+        }
+    } else {
+        checks.push(CheckResult {
+            name: "database",
+            passed: false,
+            message: "Skipped (paths unresolved)".to_string(),
+        });
+    }
+
+    // 3. Embedded fonts (INV-7, RENDER-4)
+    let fonts = quire_core::embedded_fonts();
+    let all_fonts_present = fonts.iter().all(|f| !f.is_empty());
+    checks.push(CheckResult {
+        name: "embedded_fonts",
+        passed: all_fonts_present,
+        message: if all_fonts_present {
+            "4 embedded fonts loaded (Noto Sans Regular, Bold, Italic, BoldItalic)".to_string()
+        } else {
+            "Missing embedded font bytes".to_string()
+        },
+    });
+
+    // 4. Default template compilation (RENDER-3)
+    match quire_core::validate_template(quire_core::DEFAULT_TEMPLATE) {
+        Ok(()) => checks.push(CheckResult {
+            name: "default_template",
+            passed: true,
+            message: "Default template compiled successfully against full.json".to_string(),
+        }),
+        Err(e) => checks.push(CheckResult {
+            name: "default_template",
+            passed: false,
+            message: format!("Default template compile error: {}", e),
+        }),
+    }
+
+    // 5. Claude availability (AGENT-1)
+    let settings = paths_res
+        .as_ref()
+        .ok()
+        .and_then(|p| quire_core::Settings::load(p).ok())
+        .unwrap_or_default();
+
+    let mut runner = quire_agent::ClaudeRunner::new();
+    if let Ok(ref paths) = paths_res {
+        runner = runner.with_paths(paths.clone());
+    }
+    runner = runner.with_settings(settings);
+    if let Ok(cli_path) = std::env::var("QUIRE_CLAUDE_PATH") {
+        runner = runner.with_cli_path(cli_path);
+    }
+
+    match runner.check().await {
+        Ok(info) => checks.push(CheckResult {
+            name: "claude_cli",
+            passed: true,
+            message: format!("Found {} ({}) at {}", info.name, info.version, info.path),
+        }),
+        Err(e) => checks.push(CheckResult {
+            name: "claude_cli",
+            passed: false,
+            message: format!("{}", e),
+        }),
+    }
+
+    let all_passed = checks.iter().all(|c| c.passed);
+
+    if json {
+        let json_checks: Vec<_> = checks
+            .into_iter()
+            .map(|c| {
+                serde_json::json!({
+                    "name": c.name,
+                    "passed": c.passed,
+                    "message": c.message,
+                })
+            })
+            .collect();
+        let report = serde_json::json!({
+            "all_passed": all_passed,
+            "checks": json_checks,
+        });
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).unwrap_or_default()
+        );
+    } else {
+        for c in &checks {
+            let tag = if c.passed { "[PASS]" } else { "[FAIL]" };
+            println!("{} {}: {}", tag, c.name, c.message);
+        }
+    }
+
+    if all_passed {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
     }
 }

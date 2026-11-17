@@ -106,7 +106,7 @@ The order is deliberate: core and CLI first, MCP and agent next, GUI last. The t
 - [x] **T5.4 Claude runner.** As SPEC 10.2. Verify flags against `claude --help` and record the version in D-019.
   - Implements: AGENT-1 to AGENT-11
   - Done when: every fake-runner case produces the correct `agent_runs` state, cancellation kills the process group, and one manual run against real Claude produces a valid draft (logged in `docs/manual-tests.md`).
-- [ ] **T5.5 `quire generate` and `quire doctor`.**
+- [x] **T5.5 `quire generate` and `quire doctor`.**
   - Done when: `generate` goes from application to draft PDF from the terminal, and `doctor` reports a missing `claude` clearly.
 
 **Checkpoint.** After M5, use the CLI for real applications before starting the GUI. Write down what was missing in `docs/feedback.md`.
