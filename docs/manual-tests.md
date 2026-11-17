@@ -147,3 +147,134 @@ Verify that `ClaudeRunner` executes a headless agent run against a real Claude C
    - `agent_runs` table has row with `state = 'succeeded'` and `cost_usd`.
    - `artifacts` table has a new version 1 draft artifact with `created_by = 'claude'`.
 
+---
+
+## 3. End-to-End GUI Manual Verification Walkthrough (T6.7)
+
+- **App Version**: `quire 0.1.0`
+- **Framework**: Dioxus desktop 0.7 (`dioxus = "=0.7.10"`)
+- **Platform**: Linux (x86_64)
+
+### Purpose
+Verify the complete user journey through the desktop GUI application without touching the terminal:
+Vault editing -> Application creation -> Agent run -> Draft review -> Finalisation -> History & Templates & Settings.
+
+### Setup & Launch
+1. Ensure the desktop application binary is built:
+   ```bash
+   cargo build -p quire-app
+   ```
+2. Launch the desktop GUI (invoked without subcommands per SPEC 11):
+   ```bash
+   cargo run -p quire-app
+   ```
+3. Verify that the application window opens with title **"Quire — Career Vault & CV Generator"** (1200x800) and displays the sidebar with seven navigation tabs: `Vault`, `Applications`, `Run`, `Draft Review`, `History`, `Templates`, and `Settings`.
+4. Verify the bottom-left sync indicator shows **"Sync active (1s)"** with a green status indicator (`ARCH-2`, 1-second `PRAGMA data_version` polling loop).
+
+---
+
+### Step-by-Step GUI Walkthrough
+
+#### 1. Vault Editor (`GUI-1`)
+1. Click the **Vault** tab in the sidebar.
+2. Under the **Profile** sub-tab:
+   - Enter your full name, email, phone, location, and professional headline.
+   - Click **Save Profile** and verify the green success alert banner appears.
+   - Add a profile link (e.g. `GitHub` -> `https://github.com/...`) and verify it appears in the link list.
+3. Under the **Entries & Highlights** sub-tab:
+   - Click **+ Add Entry**. Select `Experience`, enter Title (`Senior Rust Engineer`), Organisation (`Acme Systems`), and Start Month (`2022-01`). Leave End Month empty (present).
+   - Click **Save Entry** and confirm it appears in the entries list.
+   - Expand the entry and click **+ Add Highlight**.
+   - Enter highlight text: `Built high-throughput consensus pipeline processing 500k ops/sec.`
+   - Click **Save Highlight** and verify it appears as a bullet.
+   - Add a second highlight, then test the **Up** and **Down** reorder buttons to verify bullet ordering updates live.
+   - Test soft deletion: click **Archive** on an entry or highlight; confirm it is marked as archived and excluded from active views (`DB-6`).
+4. Under the **Tags** sub-tab:
+   - Create a tag with label `Distributed Systems`.
+   - Verify that the slug auto-normalises in real-time to `distributed-systems` (`DB-9`).
+   - Assign the tag to your highlight with a weight of `9`.
+5. Under the **Skills** sub-tab:
+   - Add a skill: `Rust` with category `Languages`.
+   - Verify it appears grouped under the Languages category.
+
+#### 2. Applications Screen (`GUI-2`, `INTAKE-1`, `INTAKE-3`, `INTAKE-5`, `INTAKE-6`)
+1. Click the **Applications** tab in the sidebar.
+2. In the intake form, enter Company (`CloudCore`) and Role (`Staff Systems Engineer`).
+3. Paste a job description into the text area.
+4. Click **Proceed to Confirmation Step** (`INTAKE-3`):
+   - Verify the intake confirmation view displays the entered company, role, source URL, and exact extracted JD text.
+   - Verify that character length warnings appear if the JD exceeds 50,000 characters (`INTAKE-5`), or duplicate URL warnings appear if matching an existing application (`INTAKE-6`).
+5. Click **Confirm and Save Application**.
+6. Verify the application appears in the application list with status badge `new`.
+7. Verify status selector allows updating status to `drafted`, `sent`, `interview`, `offer`, `rejected`, or `withdrawn`.
+
+#### 3. Run Screen (`GUI-3`)
+1. Click the **Run** tab in the sidebar.
+2. Verify the application `CloudCore — Staff Systems Engineer` is selected in the dropdown.
+3. Click **Start Agent Run**:
+   - Verify the live status changes to `Running...` with a pulsing amber indicator.
+   - Verify the elapsed timer starts counting upward (`00:01`, `00:02`, ...).
+   - Verify live `RunEvent` entries appear in the console log (`Started`, `ToolCalled { get_vault }`, `ToolCalled { submit_draft }`, `Finished`).
+   - (Optional) Click **Cancel Run** to test cancellation; verify `CancellationToken` terminates the runner and displays `Cancelled`.
+4. Upon successful run completion:
+   - Verify a green success banner appears: `Run succeeded! Draft CV version 1 created.`
+   - Click **Open Draft in Review** to navigate directly to Draft Review.
+
+#### 4. Draft Review Screen (`GUI-4`, `RENDER-7`, `D-007`)
+1. Verify the **Draft Review** screen displays:
+   - Version badge `v1` and state `draft`.
+   - 2x scale PNG page previews rendered cleanly without visual clipping.
+   - Artifact warnings section (e.g. `UNSOURCED_NUMBER`, `OVER_PAGE_TARGET`) with plain-English explanatory text explaining what each warning means.
+   - Outreach email section displaying `Subject` and `Body`.
+2. Test email integration:
+   - Click the **Copy Subject** and **Copy Body** buttons; verify feedback confirmation.
+   - Verify the `mailto:?subject=...&body=...` link is properly URL-encoded and opens the default email client (`D-007`).
+3. Test Finalisation (`GUI-4`, `INV-1`, `INV-5`):
+   - Click **Finalise Artifact**.
+   - Verify the irreversible confirmation modal appears: *"Finalising this CV draft is permanent and cannot be undone (INV-5)."*
+   - Confirm finalisation.
+   - Verify the state badge transitions to green `final`, an "Immutable" tag is displayed, and the exported PDF file path is shown.
+
+#### 5. History Screen (`GUI-5`)
+1. Click the **History** tab in the sidebar.
+2. Select `CloudCore — Staff Systems Engineer` from the dropdown.
+3. Verify that artifact `v1` appears in the artifact list:
+   - Version `1`, state `final`.
+   - Template name (e.g. `default`).
+   - Agent run ID.
+   - Timestamps for `Created` and `Finalised`.
+4. Click **Export PDF**:
+   - Verify the PDF is exported to `<data_dir>/exports/` and a green success banner confirms the export path.
+
+#### 6. Templates Screen (`GUI-6`, `RENDER-3`, `DB-5`)
+1. Click the **Templates** tab in the sidebar.
+2. Verify `default` template is listed and marked with the `Default` badge (`DB-5`).
+3. Click on the template to open the editor pane:
+   - Test changing the **Target Page Count** (toggle between 1, 2, 3, 4 pages).
+   - In the Typst source editor, insert a syntax error (e.g. unclosed bracket) and click **Test Compile**.
+   - Verify the red compile error banner displays Typst line and column diagnostics.
+   - Test inserting a forbidden construct (e.g. `#eval("1 + 1")` or `#include "secret.typ"`); click **Validate & Save**.
+   - Verify that `RENDER-3` compile check rejects the forbidden constructs and displays descriptive error diagnostics without modifying the database.
+   - Restore valid Typst code and click **Validate & Save**; verify green success message confirms compilation and save against `tests/fixtures/resolved/full.json`.
+
+#### 7. Settings Screen (`GUI-7`, `INTAKE-4`, `SPEC 14`)
+1. Click the **Settings** tab in the sidebar.
+2. Verify all keys from SPEC 14 are displayed and editable:
+   - `agent.claude_path`: auto-detect placeholder or custom binary path.
+   - `agent.model`: optional model override.
+   - `agent.timeout_secs`: defaults to 300.
+   - `agent.max_budget_usd`: defaults to 1.00.
+   - `agent.use_bare`: bare mode toggle.
+   - `intake.use_jina`: Jina Reader toggle.
+   - `export.dir`: defaults to `<data_dir>/exports`.
+   - `export.filename`: defaults to `{full_name} - {company} - {role}.pdf`.
+3. Test Jina privacy notice (`INTAKE-4`):
+   - Check the **Enable Jina Reader** checkbox.
+   - Verify that the prominent warning banner appears immediately:
+     *"Privacy Notice (INTAKE-4): When Jina Reader is enabled, job posting URLs are transmitted to the third-party Jina service (r.jina.ai)..."*
+   - Uncheck the box and verify the warning disappears.
+4. Modify settings (e.g. change timeout to 360) and click **Save Settings**.
+5. Verify green success banner confirms save to `<config_dir>/settings.toml`.
+6. Click **Reload** and verify the saved values persist. Unknown keys and comments in `settings.toml` are preserved.
+
+

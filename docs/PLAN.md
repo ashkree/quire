@@ -125,7 +125,7 @@ The order is deliberate: core and CLI first, MCP and agent next, GUI last. The t
   - Implements: GUI-1
 - [x] **T6.6 History, templates, settings.**
   - Implements: GUI-5, GUI-6, GUI-7
-- [ ] **T6.7 End-to-end by hand.** Whole flow with no terminal, steps in `docs/manual-tests.md`.
+- [x] **T6.7 End-to-end by hand.** Whole flow with no terminal, steps in `docs/manual-tests.md`.
 
 ## M7 — Intake and packaging
 
