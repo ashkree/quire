@@ -129,7 +129,7 @@ The order is deliberate: core and CLI first, MCP and agent next, GUI last. The t
 
 ## M7 — Intake and packaging
 
-- [ ] **T7.1 URL fetch.** Local fetch and extraction; Jina as optional backend.
+- [x] **T7.1 URL fetch.** Local fetch and extraction; Jina as optional backend.
   - Implements: INTAKE-2, INTAKE-3, INTAKE-4, INV-9
 - [ ] **T7.2 `quire install-mcp`.**
   - Done when: it prints exactly what it changed and is idempotent.

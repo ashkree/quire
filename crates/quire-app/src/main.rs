@@ -554,17 +554,6 @@ async fn run_app_add(
         return ExitCode::from(1);
     }
 
-    let jd_text = match jd_file {
-        Some(path) => match std::fs::read_to_string(&path) {
-            Ok(s) => s,
-            Err(err) => {
-                eprintln!("Error reading jd file '{}': {}", path.display(), err);
-                return ExitCode::from(1);
-            }
-        },
-        None => String::new(),
-    };
-
     let paths = match QuirePaths::resolve() {
         Ok(p) => p,
         Err(err) => {
@@ -580,7 +569,45 @@ async fn run_app_add(
         }
     };
 
-    match quire_core::intake_application(&pool, &company, &role, &jd_text, url.as_deref()).await {
+    let settings = quire_core::Settings::load(&paths).unwrap_or_default();
+
+    let (jd_text, fetched_at) = if let Some(path) = jd_file {
+        match std::fs::read_to_string(&path) {
+            Ok(s) => (s, None),
+            Err(err) => {
+                eprintln!("Error reading jd file '{}': {}", path.display(), err);
+                return ExitCode::from(1);
+            }
+        }
+    } else if let Some(ref target_url) = url {
+        let options = quire_core::FetchOptions {
+            use_jina: settings.intake.use_jina,
+            ..Default::default()
+        };
+        match quire_core::fetch_url_job_description(target_url, &options).await {
+            Ok(fetched) => (fetched.text, Some(fetched.fetched_at)),
+            Err(err) => {
+                eprintln!(
+                    "Error fetching job description from URL '{}': {}",
+                    target_url, err
+                );
+                return ExitCode::from(1);
+            }
+        }
+    } else {
+        (String::new(), None)
+    };
+
+    match quire_core::intake_application_with_fetched_at(
+        &pool,
+        &company,
+        &role,
+        &jd_text,
+        url.as_deref(),
+        fetched_at.as_deref(),
+    )
+    .await
+    {
         Ok(result) => {
             for warning in result.warnings {
                 eprintln!("Warning: {}", warning);

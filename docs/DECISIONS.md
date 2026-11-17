@@ -103,4 +103,11 @@ Reason: `pdf-extract` extracts text directly from in-memory PDF byte buffers via
 `AgentRunner` uses native `async fn` in traits, supported natively in Rust 1.96 (`rust-toolchain.toml`, Rust 1.75+).
 Reason: avoids adding external `async-trait` dependency and heap allocation overhead from `Box<dyn Future>`.
 
+**D-022 URL fetch and readable text extraction** (2026-11-17, accepted)
+URL fetching (INTAKE-2, INTAKE-4) is implemented in `quire-core::intake` using `reqwest` (HTTP client) and a readable HTML text extractor (`extract_html_readable_text` and `extract_readable_text`) integrating with `readability = "=0.3.0"`.
+For default local fetch (`use_jina == false`), `extract_html_readable_text` parses and strips scripts, styles, noscript, head, nav, header, footer, svg, and comments, replaces block tags with newlines, removes remaining tags, decodes named and numeric HTML entities, and normalises whitespace.
+For Jina Reader (`use_jina == true`), HTTP GET to `https://r.jina.ai/<url>` (with `QUIRE_JINA_BASE_URL` / `FetchOptions.jina_base_url` override for testing) extracts reader markdown/plain text.
+All tests use a local loopback `TcpListener` server, keeping tests fully offline and hermetic (`INV-9`).
+
+
 

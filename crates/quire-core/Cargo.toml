@@ -9,6 +9,8 @@ authors.workspace = true
 [dependencies]
 directories = { workspace = true }
 jsonschema = { workspace = true }
+readability = { workspace = true }
+reqwest = { workspace = true, features = ["default-tls", "charset", "http2"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 sha2 = { workspace = true }

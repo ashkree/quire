@@ -229,3 +229,112 @@ fn test_cli_app_add_neither_jd_file_nor_url_fails_code_1() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("either --jd-file <path> or --url <url> must be provided"));
 }
+
+#[tokio::test]
+async fn test_cli_app_add_url_fetches_and_records_fetched_at() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let server = TcpListener::bind("127.0.0.1:0").expect("bind tcp");
+    let addr = server.local_addr().expect("local addr");
+    let url = format!("http://127.0.0.1:{}/jobs/lead", addr.port());
+
+    let server_thread = std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = server.accept() {
+            let mut buf = [0u8; 2048];
+            let _ = stream.read(&mut buf);
+            let body = r##"
+                <html>
+                <head><title>Job Page</title></head>
+                <body>
+                    <nav><a href="#">Navigation Links</a></nav>
+                    <h1>Rust Lead Engineer</h1>
+                    <p>Globex Corp is hiring a Rust Lead Engineer &mdash; fully remote.</p>
+                    <footer>Company footer &copy; 2026</footer>
+                </body>
+                </html>
+            "##;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(response.as_bytes());
+            let _ = stream.flush();
+        }
+    });
+
+    let data_dir = TempDir::new().expect("data dir must be created");
+    let add_output = Command::new(env!("CARGO_BIN_EXE_quire"))
+        .env("QUIRE_DATA_DIR", data_dir.path())
+        .args([
+            "app",
+            "add",
+            "--company",
+            "Globex Corp",
+            "--role",
+            "Rust Lead",
+            "--url",
+            &url,
+        ])
+        .output()
+        .expect("must run");
+
+    server_thread.join().expect("server thread must finish");
+
+    assert_eq!(
+        add_output.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&add_output.stderr)
+    );
+
+    let app_id = String::from_utf8_lossy(&add_output.stdout)
+        .trim()
+        .to_string();
+    assert!(!app_id.is_empty());
+
+    let paths = quire_core::QuirePaths::from_base_dir(data_dir.path().to_path_buf());
+    let pool = quire_core::init_pool(&paths).await.expect("init pool");
+    let app = quire_core::get_application(&pool, &app_id)
+        .await
+        .expect("query application")
+        .expect("application must exist in db");
+
+    assert_eq!(app.company, "Globex Corp");
+    assert_eq!(app.role, "Rust Lead");
+    assert_eq!(app.source_url.as_deref(), Some(url.as_str()));
+    assert!(
+        app.jd_fetched_at.is_some(),
+        "jd_fetched_at must be populated"
+    );
+    assert!(app.jd_text.contains("Rust Lead Engineer"));
+    assert!(app
+        .jd_text
+        .contains("Globex Corp is hiring a Rust Lead Engineer — fully remote."));
+    assert!(!app.jd_text.contains("Navigation Links"));
+    assert!(!app.jd_text.contains("Company footer"));
+}
+
+#[test]
+fn test_cli_app_add_unreachable_url_fails_code_1() {
+    let data_dir = TempDir::new().expect("data dir must be created");
+    let output = Command::new(env!("CARGO_BIN_EXE_quire"))
+        .env("QUIRE_DATA_DIR", data_dir.path())
+        .args([
+            "app",
+            "add",
+            "--company",
+            "Fail Co",
+            "--role",
+            "Dev",
+            "--url",
+            "http://127.0.0.1:1/nonexistent",
+        ])
+        .output()
+        .expect("must run");
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Error fetching job description from URL"));
+}

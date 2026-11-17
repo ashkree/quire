@@ -4,9 +4,9 @@ use dioxus::prelude::*;
 use quire_core::now_rfc3339;
 use quire_core::sqlx::SqlitePool;
 use quire_core::{
-    intake_application, list_applications, ApplicationSummary, CoreError, MAX_JD_CHARS,
+    intake_application_with_fetched_at, list_applications, ApplicationSummary, CoreError,
+    FetchOptions, QuirePaths, Settings, MAX_JD_CHARS,
 };
-use std::time::Duration;
 
 use crate::gui::{GuiContext, Tab};
 
@@ -106,24 +106,9 @@ pub async fn is_url_duplicate(pool: &SqlitePool, url: &str) -> Result<bool, Core
 
 /// Simple local URL text fetcher for intake (INTAKE-2).
 pub async fn fetch_url_text(url: &str) -> Result<String, String> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(12))
-        .build()
-        .map_err(|e| e.to_string())?;
-
-    let resp = client.get(url).send().await.map_err(|e| e.to_string())?;
-    let html = resp.text().await.map_err(|e| e.to_string())?;
-
-    let mut cursor = std::io::Cursor::new(html.as_bytes());
-    let parsed_url = reqwest::Url::parse(url).unwrap_or_else(|_| {
-        reqwest::Url::parse("https://example.com").expect("valid fallback url")
-    });
-
-    if let Ok(product) = readability::extractor::extract(&mut cursor, &parsed_url) {
-        Ok(product.text)
-    } else {
-        Ok(html)
-    }
+    quire_core::fetch_url_text(url, false)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// Wizard step for application creation modal.
@@ -152,6 +137,7 @@ pub fn ApplicationsScreen() -> Element {
     let mut form_role = use_signal(String::new);
     let mut form_url = use_signal(String::new);
     let mut form_jd = use_signal(String::new);
+    let mut form_fetched_at = use_signal(|| None::<String>);
     let mut form_is_duplicate = use_signal(|| false);
 
     // Load applications list
@@ -183,6 +169,7 @@ pub fn ApplicationsScreen() -> Element {
                         form_role.set(String::new());
                         form_url.set(String::new());
                         form_jd.set(String::new());
+                        form_fetched_at.set(None);
                         form_is_duplicate.set(false);
                         current_step.set(IntakeStep::Entry);
                         error_msg.set(None);
@@ -388,12 +375,29 @@ pub fn ApplicationsScreen() -> Element {
                                                         error_msg.set(None);
                                                         let url_str = url_str.clone();
                                                         spawn(async move {
-                                                            match fetch_url_text(&url_str).await {
-                                                                Ok(text) => {
-                                                                    form_jd.set(text);
+                                                            let paths = QuirePaths::resolve().ok();
+                                                            let settings = paths
+                                                                .as_ref()
+                                                                .and_then(|p| Settings::load(p).ok())
+                                                                .unwrap_or_default();
+                                                            let options = FetchOptions {
+                                                                use_jina: settings.intake.use_jina,
+                                                                ..Default::default()
+                                                            };
+                                                            match quire_core::fetch_url_job_description(
+                                                                &url_str, &options,
+                                                            )
+                                                            .await
+                                                            {
+                                                                Ok(fetched) => {
+                                                                    form_jd.set(fetched.text);
+                                                                    form_fetched_at.set(Some(fetched.fetched_at));
                                                                 }
                                                                 Err(err) => {
-                                                                    error_msg.set(Some(format!("Failed to fetch URL: {}", err)));
+                                                                    error_msg.set(Some(format!(
+                                                                        "Failed to fetch URL: {}",
+                                                                        err
+                                                                    )));
                                                                 }
                                                             }
                                                             is_fetching.set(false);
@@ -534,6 +538,7 @@ pub fn ApplicationsScreen() -> Element {
                                                     let jd = form_jd.read().clone();
                                                     let url_str = form_url.read().clone();
                                                     let clean_url = if url_str.trim().is_empty() { None } else { Some(url_str) };
+                                                    let fetched_at = form_fetched_at.read().clone();
 
                                                     if let Err(e) = validate_intake_inputs(&comp, &role, &jd) {
                                                         error_msg.set(Some(e.to_string()));
@@ -544,7 +549,16 @@ pub fn ApplicationsScreen() -> Element {
                                                     error_msg.set(None);
                                                     let pool = pool.clone();
                                                     spawn(async move {
-                                                        match intake_application(&pool, &comp, &role, &jd, clean_url.as_deref()).await {
+                                                        match intake_application_with_fetched_at(
+                                                            &pool,
+                                                            &comp,
+                                                            &role,
+                                                            &jd,
+                                                            clean_url.as_deref(),
+                                                            fetched_at.as_deref(),
+                                                        )
+                                                        .await
+                                                        {
                                                             Ok(res) => {
                                                                 ctx.selected_app_id.set(Some(res.application.id));
                                                                 ctx.refresh_trigger += 1;

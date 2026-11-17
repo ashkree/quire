@@ -51,6 +51,10 @@ pub enum CoreError {
     /// Typst template compilation or rendering error (RENDER-6).
     #[error("render error: {0}")]
     Render(#[from] crate::render::RenderError),
+
+    /// URL fetch or HTTP error during intake (INTAKE-2, INTAKE-4).
+    #[error("fetch error: {0}")]
+    Fetch(String),
 }
 
 /// Convenience result alias for `quire-core`.

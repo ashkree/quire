@@ -5496,6 +5496,8 @@ dependencies = [
  "jsonschema",
  "pdf-extract",
  "proptest",
+ "readability",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2 0.11.1",
