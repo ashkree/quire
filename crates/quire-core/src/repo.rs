@@ -4,9 +4,9 @@ use sqlx::SqlitePool;
 
 use crate::error::CoreError;
 use crate::models::{
-    new_id, normalize_slug, now_rfc3339, validate_month_range, Entry, EntryKind, EntryTag,
-    Highlight, HighlightTag, NewEntry, NewHighlight, NewProfileLink, NewTag, Profile, ProfileInput,
-    ProfileLink, Skill, Tag, Template,
+    new_id, normalize_slug, now_rfc3339, validate_month_range, Artifact, Entry, EntryKind,
+    EntryTag, Highlight, HighlightTag, NewEntry, NewHighlight, NewProfileLink, NewTag, Profile,
+    ProfileInput, ProfileLink, Skill, Tag, Template,
 };
 
 // ---------------------------------------------------------------------------
@@ -1022,6 +1022,64 @@ pub async fn get_template_by_name(
     .map_err(CoreError::Database)
 }
 
+/// Update an existing template's page_target and typst_source (DB-5, DB-11).
+pub async fn update_template(
+    pool: &SqlitePool,
+    id: &str,
+    page_target: i64,
+    typst_source: &str,
+) -> Result<Template, CoreError> {
+    if !(1..=4).contains(&page_target) {
+        return Err(CoreError::Validation(format!(
+            "page_target must be between 1 and 4, got {page_target}"
+        )));
+    }
+    let now = now_rfc3339();
+    let result = sqlx::query(
+        "UPDATE templates SET page_target = ?, typst_source = ?, updated_at = ? WHERE id = ?",
+    )
+    .bind(page_target)
+    .bind(typst_source)
+    .bind(&now)
+    .bind(id)
+    .execute(pool)
+    .await
+    .map_err(CoreError::Database)?;
+
+    if result.rows_affected() == 0 {
+        return Err(CoreError::NotFound(format!("template '{id}' not found")));
+    }
+
+    get_template(pool, id)
+        .await?
+        .ok_or_else(|| CoreError::NotFound(format!("template '{id}' not found")))
+}
+
+/// Set a template as default, unsetting any existing default (DB-5).
+pub async fn set_default_template(pool: &SqlitePool, id: &str) -> Result<(), CoreError> {
+    let mut tx = pool.begin().await.map_err(CoreError::Database)?;
+    let now = now_rfc3339();
+
+    sqlx::query("UPDATE templates SET is_default = 0 WHERE is_default = 1")
+        .execute(&mut *tx)
+        .await
+        .map_err(CoreError::Database)?;
+
+    let res = sqlx::query("UPDATE templates SET is_default = 1, updated_at = ? WHERE id = ?")
+        .bind(&now)
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(CoreError::Database)?;
+
+    if res.rows_affected() == 0 {
+        return Err(CoreError::NotFound(format!("template '{id}' not found")));
+    }
+
+    tx.commit().await.map_err(CoreError::Database)?;
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // Application Repository (SPEC 11)
 // ---------------------------------------------------------------------------
@@ -1083,6 +1141,24 @@ pub async fn get_artifact(
     )
     .bind(id)
     .fetch_optional(pool)
+    .await
+    .map_err(CoreError::Database)
+}
+
+/// List all artifacts for an application ordered by version DESC.
+pub async fn list_artifacts_for_application(
+    pool: &SqlitePool,
+    application_id: &str,
+) -> Result<Vec<Artifact>, CoreError> {
+    sqlx::query_as::<_, Artifact>(
+        "SELECT id, application_id, version, state, selection_json, resolved_json, \
+         template_id, template_source, template_sha256, typst_version, quire_version, \
+         pdf_bytes, pdf_sha256, page_count, warnings_json, email_subject, email_body, \
+         created_by, run_id, created_at, finalised_at \
+         FROM artifacts WHERE application_id = ? ORDER BY version DESC",
+    )
+    .bind(application_id)
+    .fetch_all(pool)
     .await
     .map_err(CoreError::Database)
 }
@@ -2291,5 +2367,35 @@ mod tests {
         assert!(!list[0].is_default);
         assert_eq!(list[1].name, "default");
         assert!(list[1].is_default);
+
+        // Update template alpha
+        let updated_alpha = update_template(&pool, "tmpl-alpha", 2, "= Alpha Updated")
+            .await
+            .expect("update_template should succeed");
+        assert_eq!(updated_alpha.page_target, 2);
+        assert_eq!(updated_alpha.typst_source, "= Alpha Updated");
+
+        // Invalid page_target fails
+        assert!(update_template(&pool, "tmpl-alpha", 5, "= Bad")
+            .await
+            .is_err());
+        assert!(update_template(&pool, "tmpl-alpha", 0, "= Bad")
+            .await
+            .is_err());
+
+        // Set alpha as default (DB-5)
+        set_default_template(&pool, "tmpl-alpha")
+            .await
+            .expect("set_default_template should succeed");
+        let new_default = get_default_template(&pool)
+            .await
+            .unwrap()
+            .expect("default exists");
+        assert_eq!(new_default.id, "tmpl-alpha");
+        let old_default = get_template(&pool, &default_tmpl.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!old_default.is_default);
     }
 }

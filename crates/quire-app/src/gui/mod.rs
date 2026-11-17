@@ -1,7 +1,10 @@
 pub mod applications;
+pub mod history;
 pub mod log_rotator;
 pub mod review;
 pub mod run;
+pub mod settings;
+pub mod templates;
 pub mod vault;
 
 use std::process::ExitCode;
@@ -116,8 +119,9 @@ pub fn App() -> Element {
         QuirePaths::resolve().unwrap_or_else(|_| QuirePaths::from_base_dir("/tmp/quire-fallback"))
     });
 
+    let paths_for_pool = paths.clone();
     let pool_resource = use_resource(move || {
-        let paths = paths.clone();
+        let paths = paths_for_pool.clone();
         async move { init_pool(&paths).await }
     });
 
@@ -133,6 +137,7 @@ pub fn App() -> Element {
         selected_artifact_id,
     };
     use_context_provider(|| ctx);
+    use_context_provider(|| paths.clone());
 
     // ARCH-2: 1-second background polling loop checking PRAGMA data_version (GUI-8)
     use_future(move || async move {
@@ -230,13 +235,13 @@ pub fn App() -> Element {
                                         review::DraftReviewScreen {}
                                     },
                                     Tab::History => rsx! {
-                                        div { class: "placeholder-screen", "History Screen (T6.6)" }
+                                        history::HistoryScreen {}
                                     },
                                     Tab::Templates => rsx! {
-                                        div { class: "placeholder-screen", "Templates Screen (T6.6)" }
+                                        templates::TemplatesScreen {}
                                     },
                                     Tab::Settings => rsx! {
-                                        div { class: "placeholder-screen", "Settings Screen (T6.6)" }
+                                        settings::SettingsScreen {}
                                     },
                                 }
                             }
@@ -1251,6 +1256,245 @@ body, html {
 }
 .chip-delete-btn:hover {
     color: var(--danger);
+}
+
+/* History Screen Styles */
+.history-header-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background-color: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    padding: 16px 20px;
+    margin-bottom: 24px;
+}
+.history-select-group {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+.select-app {
+    min-width: 320px;
+}
+.artifact-cards {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    margin-top: 16px;
+}
+.artifact-card {
+    background-color: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+.artifact-card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+.artifact-title-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+.artifact-version {
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+.artifact-pages {
+    font-size: 12px;
+    color: var(--text-muted);
+}
+.artifact-actions {
+    display: flex;
+    gap: 8px;
+}
+.artifact-details-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 16px;
+    background-color: var(--bg-tertiary);
+    border-radius: 6px;
+    padding: 12px 16px;
+}
+.detail-item {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.detail-label {
+    font-size: 11px;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    font-weight: 600;
+}
+.detail-value {
+    font-size: 13px;
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Templates Screen Styles */
+.templates-layout {
+    display: grid;
+    grid-template-columns: 280px 1fr;
+    gap: 24px;
+    align-items: start;
+}
+.templates-sidebar {
+    background-color: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    overflow: hidden;
+}
+.templates-sidebar-header {
+    padding: 16px 20px;
+    border-bottom: 1px solid var(--border-color);
+}
+.templates-nav-list {
+    display: flex;
+    flex-direction: column;
+}
+.template-list-item {
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--border-color);
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    transition: background 0.15s ease;
+}
+.template-list-item:last-child {
+    border-bottom: none;
+}
+.template-list-item:hover {
+    background-color: var(--bg-tertiary);
+}
+.template-list-item.active {
+    background-color: #1e263d;
+    border-left: 3px solid var(--accent);
+}
+.template-item-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+.template-name {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+.template-meta {
+    font-size: 12px;
+    color: var(--text-muted);
+}
+.template-editor-pane {
+    background-color: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    padding: 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+}
+.editor-header-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 1px solid var(--border-color);
+    padding-bottom: 16px;
+}
+.editor-header-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+.editor-header-actions {
+    display: flex;
+    gap: 8px;
+}
+.template-config-row {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+}
+.page-target-buttons {
+    display: flex;
+    gap: 8px;
+}
+.typst-editor {
+    font-family: ui-monospace, SFMono-Regular, "Cascadia Code", monospace;
+    font-size: 13px;
+    line-height: 1.5;
+    background-color: #0d1017;
+    color: #e6edf3;
+    resize: vertical;
+    width: 100%;
+}
+.diagnostic-list {
+    margin-top: 8px;
+    padding-left: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.diagnostic-location {
+    font-weight: 600;
+    color: #fca5a5;
+}
+
+/* Settings Screen Styles */
+.settings-container {
+    max-width: 800px;
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+}
+.settings-section {
+    background-color: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    padding: 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+}
+.subsection-title {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text-primary);
+    border-bottom: 1px solid var(--border-color);
+    padding-bottom: 10px;
+}
+.checkbox-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.checkbox-label {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 14px;
+    cursor: pointer;
+    user-select: none;
+}
+.privacy-notice {
+    margin-top: 8px;
+    margin-bottom: 0;
+}
+.settings-actions {
+    display: flex;
+    gap: 12px;
+    margin-top: 8px;
 }
 "#;
 
