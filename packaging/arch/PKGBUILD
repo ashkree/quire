@@ -1,0 +1,27 @@
+# Maintainer: Quire Contributors <contributors@quire.local>
+pkgname=quire
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Local-first career vault and tailored CV generator"
+arch=('x86_64')
+url="https://github.com/mave/quire"
+license=('MIT' 'Apache-2.0')
+depends=('webkit2gtk-4.1' 'gtk3')
+makedepends=('cargo' 'rust')
+options=('!debug')
+source=()
+sha256sums=()
+
+build() {
+    export SQLX_OFFLINE=true
+    cargo build --release --locked -p quire-app
+}
+
+check() {
+    export SQLX_OFFLINE=true
+    cargo test --release --locked -p quire-core
+}
+
+package() {
+    install -Dm755 "target/release/quire" "$pkgdir/usr/bin/quire"
+}

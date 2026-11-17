@@ -277,4 +277,113 @@ Vault editing -> Application creation -> Agent run -> Draft review -> Finalisati
 5. Verify green success banner confirms save to `<config_dir>/settings.toml`.
 6. Click **Reload** and verify the saved values persist. Unknown keys and comments in `settings.toml` are preserved.
 
+---
+
+## 3. Clean-Machine Install to First PDF on Arch Linux (`x86_64`) (`T7.3`, `NFR-3`, `NFR-4`)
+
+- **Platform**: Arch Linux (`x86_64`), clean install
+- **Runtime Dependencies**: `webkit2gtk-4.1`, `gtk3` (`NFR-3`, system webview only)
+- **Build Tooling**: `base-devel`, `git`, `rust`, `cargo`
+
+### Step 1: Install Dependencies & Build Package
+```bash
+# On a clean Arch Linux machine:
+sudo pacman -Syu --needed base-devel git webkit2gtk-4.1 gtk3 rust
+
+# Navigate to package directory and build package using makepkg
+cd packaging/arch
+makepkg -si
+```
+This builds the release binary with `SQLX_OFFLINE=true` and installs the single executable to `/usr/bin/quire`.
+
+### Step 2: System Health Check
+```bash
+quire --version
+quire doctor
+```
+Verify that all checks (`Data directory`, `Database`, `Embedded fonts`, `Default template`, `Claude CLI`) pass with `[PASS]`.
+
+### Step 3: Vault Seed & Application Creation
+```bash
+# Seed initial career vault from fixture
+quire import tests/fixtures/vault/full.toml
+
+# Add job application
+APP_ID=$(quire app add --company "Acme Corp" --role "Senior Systems Engineer" --jd-file tests/fixtures/job_descriptions/full.txt)
+echo "Created application ID: $APP_ID"
+```
+
+### Step 4: Render First PDF & Validate
+```bash
+# Render selection to PDF
+quire render tests/fixtures/selection/full.json --application "$APP_ID" --out ~/first_cv.pdf
+
+# Open rendered PDF
+xdg-open ~/first_cv.pdf
+```
+Verify:
+- Single-page PDF rendered cleanly in < 1 second (`NFR-1`).
+- Embedded Noto Sans fonts used with zero system font lookup (`INV-7`).
+- Text and bullet ordering matches resolved CV.
+
+### Step 5: Launch GUI
+```bash
+quire
+```
+Verify window opens to desktop UI in < 2 seconds (`NFR-2`) using WebKitGTK webview.
+
+---
+
+## 4. Clean-Machine Install to First PDF on macOS Apple Silicon (`aarch64-apple-darwin`) (`T7.3`, `NFR-3`, `NFR-4`)
+
+- **Platform**: macOS 11+ (`aarch64-apple-darwin`, Apple Silicon, clean machine)
+- **Prerequisites**: Xcode command-line tools (`xcode-select --install`), Rust (`rustup`)
+
+### Step 1: Build Application Bundle
+```bash
+# Build Quire.app bundle
+./packaging/macos/bundle.sh aarch64-apple-darwin target/bundle
+
+# Install to /Applications
+cp -r target/bundle/Quire.app /Applications/
+```
+
+### Step 2: Verify Installation & Register MCP
+```bash
+# Check version and environment
+/Applications/Quire.app/Contents/MacOS/quire --version
+/Applications/Quire.app/Contents/MacOS/quire doctor
+
+# Register Quire MCP server with Claude Code for interactive sessions
+/Applications/Quire.app/Contents/MacOS/quire install-mcp
+```
+Verify that `install-mcp` registers `<current_exe> --mcp` into `~/.claude.json` and reports success.
+
+### Step 3: Seed Vault & Create Application
+```bash
+# Import vault
+/Applications/Quire.app/Contents/MacOS/quire import tests/fixtures/vault/full.toml
+
+# Add application
+APP_ID=$(/Applications/Quire.app/Contents/MacOS/quire app add --company "Stripe" --role "Staff Infrastructure Engineer" --jd-file tests/fixtures/job_descriptions/full.txt)
+```
+
+### Step 4: Render First PDF
+```bash
+/Applications/Quire.app/Contents/MacOS/quire render tests/fixtures/selection/full.json --application "$APP_ID" --out ~/Desktop/first_cv.pdf
+
+# Open with Preview
+open ~/Desktop/first_cv.pdf
+```
+Verify:
+- PDF matches golden hash output identically to Linux.
+- Typography is clean and rendered with embedded Noto Sans font bytes.
+
+### Step 5: Launch Desktop App
+```bash
+open /Applications/Quire.app
+```
+Verify window launches swiftly from Finder, allows reviewing drafts, and exports finalised PDFs.
+
+
 

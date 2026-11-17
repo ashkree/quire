@@ -133,6 +133,6 @@ The order is deliberate: core and CLI first, MCP and agent next, GUI last. The t
   - Implements: INTAKE-2, INTAKE-3, INTAKE-4, INV-9
 - [x] **T7.2 `quire install-mcp`.**
   - Done when: it prints exactly what it changed and is idempotent.
-- [ ] **T7.3 Packaging.** macOS app bundle; Arch `PKGBUILD`.
+- [x] **T7.3 Packaging.** macOS app bundle; Arch `PKGBUILD`.
   - Implements: NFR-3
   - Done when: a clean machine of each kind goes from install to first PDF, recorded in `docs/manual-tests.md`.
