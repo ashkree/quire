@@ -119,7 +119,7 @@ The order is deliberate: core and CLI first, MCP and agent next, GUI last. The t
   - Implements: GUI-4
 - [x] **T6.3 Run screen.**
   - Implements: GUI-3
-- [ ] **T6.4 Applications screen.**
+- [x] **T6.4 Applications screen.**
   - Implements: GUI-2
 - [ ] **T6.5 Vault editor.**
   - Implements: GUI-1

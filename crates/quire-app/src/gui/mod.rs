@@ -1,3 +1,4 @@
+pub mod applications;
 pub mod log_rotator;
 pub mod review;
 pub mod run;
@@ -219,7 +220,7 @@ pub fn App() -> Element {
                                         div { class: "placeholder-screen", "Vault Editor (T6.5)" }
                                     },
                                     Tab::Applications => rsx! {
-                                        div { class: "placeholder-screen", "Applications Screen (T6.4)" }
+                                        applications::ApplicationsScreen {}
                                     },
                                     Tab::Run => rsx! {
                                         run::RunScreen {}
@@ -854,6 +855,184 @@ body, html {
 }
 .console-desc {
     color: #e2e8f0;
+}
+
+/* Applications Screen Styles */
+.applications-screen-view {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+}
+.apps-header-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+.screen-title {
+    font-size: 18px;
+    font-weight: 700;
+}
+.screen-subtitle {
+    font-size: 13px;
+    color: var(--text-secondary);
+    margin-top: 4px;
+}
+.table-container {
+    background-color: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    overflow: hidden;
+}
+.data-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+    text-align: left;
+}
+.data-table th {
+    background-color: var(--bg-tertiary);
+    padding: 12px 16px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    border-bottom: 1px solid var(--border-color);
+}
+.data-table td {
+    padding: 14px 16px;
+    border-bottom: 1px solid var(--border-color);
+    vertical-align: middle;
+}
+.data-table tr:last-child td {
+    border-bottom: none;
+}
+.data-table tr:hover td {
+    background-color: rgba(255, 255, 255, 0.02);
+}
+.role-cell {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.source-url-link {
+    font-size: 11px;
+    color: var(--accent);
+    text-decoration: none;
+}
+.source-url-link:hover {
+    text-decoration: underline;
+}
+.status-select {
+    padding: 4px 8px;
+    border-radius: 4px;
+    border: 1px solid var(--border-color);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    background-color: var(--bg-tertiary);
+    color: var(--text-primary);
+}
+.status-select.status-new {
+    border-color: #3b82f6;
+    color: #93c5fd;
+}
+.status-select.status-drafted {
+    border-color: #f59e0b;
+    color: #fde68a;
+}
+.status-select.status-sent {
+    border-color: #8b5cf6;
+    color: #ddd6fe;
+}
+.status-select.status-interview {
+    border-color: #06b6d4;
+    color: #a5f3fc;
+}
+.status-select.status-offer {
+    border-color: #10b981;
+    color: #a7f3d0;
+}
+.status-select.status-rejected {
+    border-color: #ef4444;
+    color: #fca5a5;
+}
+.status-select.status-withdrawn {
+    border-color: #6b7280;
+    color: #d1d5db;
+}
+.badge-none {
+    font-size: 11px;
+    color: var(--text-muted);
+}
+.action-buttons-cell {
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
+}
+.btn-xs {
+    padding: 4px 8px;
+    font-size: 11px;
+}
+.font-semibold {
+    font-weight: 600;
+}
+.font-xs {
+    font-size: 11px;
+}
+.text-right {
+    text-align: right;
+}
+.modal-lg {
+    width: 680px;
+}
+.modal-header-flex {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 16px;
+}
+.modal-close-btn {
+    background: transparent;
+    border: none;
+    color: var(--text-muted);
+    font-size: 16px;
+    cursor: pointer;
+}
+.modal-close-btn:hover {
+    color: var(--text-primary);
+}
+.form-row-2col {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+}
+.char-count-badge {
+    font-size: 11px;
+    color: var(--text-muted);
+}
+.confirmation-jd-area {
+    line-height: 1.5;
+    font-family: inherit;
+}
+.step-lead-text {
+    font-size: 13px;
+    color: var(--text-secondary);
+    margin-bottom: 14px;
+}
+.alert-warning {
+    background-color: #451a03;
+    border: 1px solid #b45309;
+    color: #fde68a;
+}
+.empty-state-card {
+    background-color: var(--bg-secondary);
+    border: 1px dashed var(--border-color);
+    border-radius: var(--radius);
+    padding: 60px 24px;
+    text-align: center;
+    color: var(--text-secondary);
+}
+.empty-state-card h3 {
+    color: var(--text-primary);
+    margin-bottom: 8px;
 }
 "#;
 
