@@ -16,6 +16,7 @@ quire-mcp = { workspace = true }
 quire-agent = { workspace = true }
 anyhow = { workspace = true }
 clap = { workspace = true, features = ["derive"] }
+directories = { workspace = true }
 dioxus = { workspace = true, features = ["desktop"] }
 readability = { workspace = true }
 reqwest = { workspace = true, features = ["default-tls", "charset", "http2"] }

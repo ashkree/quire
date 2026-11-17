@@ -5473,6 +5473,7 @@ dependencies = [
  "anyhow",
  "clap",
  "dioxus",
+ "directories",
  "quire-agent",
  "quire-core",
  "quire-mcp",

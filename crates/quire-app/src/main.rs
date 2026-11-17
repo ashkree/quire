@@ -2,7 +2,7 @@
 
 pub mod gui;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
@@ -87,6 +87,9 @@ enum Commands {
         #[command(subcommand)]
         command: ArtifactCommands,
     },
+    /// Register quire --mcp with Claude Code for interactive use (SPEC 11)
+    #[command(name = "install-mcp")]
+    InstallMcp,
 }
 
 #[derive(Subcommand, Debug)]
@@ -168,6 +171,7 @@ async fn main() -> ExitCode {
                 run_artifact_export(artifact_id, out).await
             }
         },
+        Some(Commands::InstallMcp) => run_install_mcp().await,
         None => gui::run_gui(),
     }
 }
@@ -932,5 +936,252 @@ async fn run_doctor(json: bool) -> ExitCode {
         ExitCode::SUCCESS
     } else {
         ExitCode::from(1)
+    }
+}
+
+/// Outcome of installing the MCP server into the Claude configuration (SPEC 11).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InstallMcpOutcome {
+    Created {
+        path: PathBuf,
+    },
+    Added {
+        path: PathBuf,
+    },
+    Updated {
+        path: PathBuf,
+        old_command: Option<String>,
+        old_args: Option<Vec<String>>,
+    },
+    AlreadyUpToDate {
+        path: PathBuf,
+    },
+}
+
+/// Resolve the path to the Claude configuration file for MCP registration.
+///
+/// Priority:
+/// 1. `QUIRE_CLAUDE_CONFIG_PATH` env var (explicit override)
+/// 2. If `QUIRE_DATA_DIR` is set, `<QuirePaths.config_dir>/claude.json` to keep tests hermetic
+/// 3. Standard user home directory `~/.claude.json`
+pub fn resolve_claude_config_path() -> Result<PathBuf, String> {
+    if let Ok(path_str) = std::env::var("QUIRE_CLAUDE_CONFIG_PATH") {
+        let trimmed = path_str.trim();
+        if !trimmed.is_empty() {
+            return Ok(PathBuf::from(trimmed));
+        }
+    }
+
+    if std::env::var("QUIRE_DATA_DIR").is_ok() {
+        let paths = QuirePaths::resolve().map_err(|e| e.to_string())?;
+        return Ok(paths.config_dir.join("claude.json"));
+    }
+
+    if let Some(base_dirs) = directories::BaseDirs::new() {
+        Ok(base_dirs.home_dir().join(".claude.json"))
+    } else {
+        Err("failed to determine user home directory".to_string())
+    }
+}
+
+/// Register the current binary with `--mcp` in the specified Claude JSON configuration.
+///
+/// Strictly idempotent: if `mcpServers.quire` already points to `exe_path` with `["--mcp"]`,
+/// returns `InstallMcpOutcome::AlreadyUpToDate` without modifying the file.
+pub fn install_mcp_to_config(
+    config_path: &Path,
+    exe_path: &str,
+) -> Result<InstallMcpOutcome, String> {
+    let desired_args = vec!["--mcp".to_string()];
+
+    if !config_path.exists() {
+        if let Some(parent) = config_path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("failed to create directory '{}': {e}", parent.display()))?;
+        }
+
+        let mut mcp_servers = serde_json::Map::new();
+        mcp_servers.insert(
+            "quire".to_string(),
+            serde_json::json!({
+                "command": exe_path,
+                "args": desired_args,
+            }),
+        );
+
+        let mut root = serde_json::Map::new();
+        root.insert(
+            "mcpServers".to_string(),
+            serde_json::Value::Object(mcp_servers),
+        );
+
+        let json_str = serde_json::to_string_pretty(&serde_json::Value::Object(root))
+            .map_err(|e| format!("failed to format JSON: {e}"))?;
+
+        std::fs::write(config_path, format!("{json_str}\n"))
+            .map_err(|e| format!("failed to write '{}': {e}", config_path.display()))?;
+
+        return Ok(InstallMcpOutcome::Created {
+            path: config_path.to_path_buf(),
+        });
+    }
+
+    let content = std::fs::read_to_string(config_path)
+        .map_err(|e| format!("failed to read '{}': {e}", config_path.display()))?;
+
+    let mut root_val: serde_json::Value = if content.trim().is_empty() {
+        serde_json::json!({})
+    } else {
+        serde_json::from_str(&content)
+            .map_err(|e| format!("failed to parse '{}' as JSON: {e}", config_path.display()))?
+    };
+
+    let root_obj = root_val
+        .as_object_mut()
+        .ok_or_else(|| format!("'{}' root is not a JSON object", config_path.display()))?;
+
+    let mcp_servers_val = root_obj
+        .entry("mcpServers")
+        .or_insert_with(|| serde_json::json!({}));
+
+    let mcp_servers_obj = mcp_servers_val.as_object_mut().ok_or_else(|| {
+        format!(
+            "'mcpServers' in '{}' is not a JSON object",
+            config_path.display()
+        )
+    })?;
+
+    if let Some(existing_quire) = mcp_servers_obj.get("quire") {
+        let existing_cmd = existing_quire.get("command").and_then(|v| v.as_str());
+        let existing_args = existing_quire
+            .get("args")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|item| item.as_str().map(String::from))
+                    .collect::<Vec<_>>()
+            });
+
+        let cmd_matches = existing_cmd == Some(exe_path);
+        let args_match = existing_args.as_deref() == Some(&["--mcp".to_string()][..]);
+
+        if cmd_matches && args_match {
+            return Ok(InstallMcpOutcome::AlreadyUpToDate {
+                path: config_path.to_path_buf(),
+            });
+        }
+
+        let old_command = existing_cmd.map(String::from);
+        let old_args = existing_args;
+
+        mcp_servers_obj.insert(
+            "quire".to_string(),
+            serde_json::json!({
+                "command": exe_path,
+                "args": desired_args,
+            }),
+        );
+
+        let json_str = serde_json::to_string_pretty(&root_val)
+            .map_err(|e| format!("failed to format JSON: {e}"))?;
+
+        std::fs::write(config_path, format!("{json_str}\n"))
+            .map_err(|e| format!("failed to write '{}': {e}", config_path.display()))?;
+
+        Ok(InstallMcpOutcome::Updated {
+            path: config_path.to_path_buf(),
+            old_command,
+            old_args,
+        })
+    } else {
+        mcp_servers_obj.insert(
+            "quire".to_string(),
+            serde_json::json!({
+                "command": exe_path,
+                "args": desired_args,
+            }),
+        );
+
+        let json_str = serde_json::to_string_pretty(&root_val)
+            .map_err(|e| format!("failed to format JSON: {e}"))?;
+
+        std::fs::write(config_path, format!("{json_str}\n"))
+            .map_err(|e| format!("failed to write '{}': {e}", config_path.display()))?;
+
+        Ok(InstallMcpOutcome::Added {
+            path: config_path.to_path_buf(),
+        })
+    }
+}
+
+async fn run_install_mcp() -> ExitCode {
+    let current_exe = match std::env::current_exe() {
+        Ok(p) => match p.canonicalize() {
+            Ok(cp) => cp,
+            Err(_) => p,
+        },
+        Err(err) => {
+            eprintln!("Error resolving current executable path: {}", err);
+            return ExitCode::from(2);
+        }
+    };
+    let exe_str = current_exe.to_string_lossy().to_string();
+
+    let config_path = match resolve_claude_config_path() {
+        Ok(p) => p,
+        Err(err) => {
+            eprintln!("Error resolving Claude configuration path: {}", err);
+            return ExitCode::from(2);
+        }
+    };
+
+    match install_mcp_to_config(&config_path, &exe_str) {
+        Ok(outcome) => {
+            match outcome {
+                InstallMcpOutcome::Created { path } => {
+                    println!(
+                        "Created {} and registered Quire MCP server:\n  command: \"{}\"\n  args: [\"--mcp\"]",
+                        path.display(),
+                        exe_str
+                    );
+                }
+                InstallMcpOutcome::Added { path } => {
+                    println!(
+                        "Updated {}: added Quire MCP server:\n  command: \"{}\"\n  args: [\"--mcp\"]",
+                        path.display(),
+                        exe_str
+                    );
+                }
+                InstallMcpOutcome::Updated {
+                    path,
+                    old_command,
+                    old_args,
+                } => {
+                    println!(
+                        "Updated {}: modified Quire MCP server registration:\n  previous command: {:?}, args: {:?}\n  new command: \"{}\", args: [\"--mcp\"]",
+                        path.display(),
+                        old_command,
+                        old_args,
+                        exe_str
+                    );
+                }
+                InstallMcpOutcome::AlreadyUpToDate { path } => {
+                    println!(
+                        "Quire MCP server is already up to date in {}:\n  command: \"{}\"\n  args: [\"--mcp\"]",
+                        path.display(),
+                        exe_str
+                    );
+                }
+            }
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!(
+                "Error updating Claude configuration '{}': {}",
+                config_path.display(),
+                err
+            );
+            ExitCode::from(1)
+        }
     }
 }
