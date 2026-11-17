@@ -1,4 +1,5 @@
 pub mod log_rotator;
+pub mod review;
 
 use std::process::ExitCode;
 use std::time::Duration;
@@ -205,33 +206,36 @@ pub fn App() -> Element {
                             p { "{err}" }
                         }
                     },
-                    Some(Ok(_pool)) => rsx! {
-                        header { class: "content-header",
-                            h2 { "{active_tab().label()}" }
-                        }
-                        div { class: "screen-container",
-                            match active_tab() {
-                                Tab::Vault => rsx! {
-                                    div { class: "placeholder-screen", "Vault Editor (T6.5)" }
-                                },
-                                Tab::Applications => rsx! {
-                                    div { class: "placeholder-screen", "Applications Screen (T6.4)" }
-                                },
-                                Tab::Run => rsx! {
-                                    div { class: "placeholder-screen", "Agent Run Screen (T6.3)" }
-                                },
-                                Tab::DraftReview => rsx! {
-                                    div { class: "placeholder-screen", "Draft Review Screen (T6.2)" }
-                                },
-                                Tab::History => rsx! {
-                                    div { class: "placeholder-screen", "History Screen (T6.6)" }
-                                },
-                                Tab::Templates => rsx! {
-                                    div { class: "placeholder-screen", "Templates Screen (T6.6)" }
-                                },
-                                Tab::Settings => rsx! {
-                                    div { class: "placeholder-screen", "Settings Screen (T6.6)" }
-                                },
+                    Some(Ok(pool)) => {
+                        use_context_provider(|| pool.clone());
+                        rsx! {
+                            header { class: "content-header",
+                                h2 { "{active_tab().label()}" }
+                            }
+                            div { class: "screen-container",
+                                match active_tab() {
+                                    Tab::Vault => rsx! {
+                                        div { class: "placeholder-screen", "Vault Editor (T6.5)" }
+                                    },
+                                    Tab::Applications => rsx! {
+                                        div { class: "placeholder-screen", "Applications Screen (T6.4)" }
+                                    },
+                                    Tab::Run => rsx! {
+                                        div { class: "placeholder-screen", "Agent Run Screen (T6.3)" }
+                                    },
+                                    Tab::DraftReview => rsx! {
+                                        review::DraftReviewScreen {}
+                                    },
+                                    Tab::History => rsx! {
+                                        div { class: "placeholder-screen", "History Screen (T6.6)" }
+                                    },
+                                    Tab::Templates => rsx! {
+                                        div { class: "placeholder-screen", "Templates Screen (T6.6)" }
+                                    },
+                                    Tab::Settings => rsx! {
+                                        div { class: "placeholder-screen", "Settings Screen (T6.6)" }
+                                    },
+                                }
                             }
                         }
                     },
@@ -432,6 +436,296 @@ body, html {
 
 @keyframes spin {
     to { transform: rotate(360deg); }
+}
+
+/* Common UI Elements & Review Styles */
+.btn {
+    padding: 8px 16px;
+    border-radius: var(--radius);
+    border: 1px solid transparent;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+.btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+.btn-primary {
+    background-color: var(--accent);
+    color: #ffffff;
+}
+.btn-primary:hover:not(:disabled) {
+    background-color: var(--accent-hover);
+}
+.btn-secondary {
+    background-color: var(--bg-tertiary);
+    border-color: var(--border-color);
+    color: var(--text-primary);
+}
+.btn-secondary:hover:not(:disabled) {
+    background-color: #2c3242;
+}
+.btn-danger {
+    background-color: var(--danger);
+    color: #ffffff;
+}
+.btn-danger:hover:not(:disabled) {
+    background-color: #dc2626;
+}
+.btn-sm {
+    padding: 6px 12px;
+    font-size: 12px;
+}
+
+.badge {
+    padding: 3px 8px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+}
+.badge.draft {
+    background-color: #854d0e;
+    color: #fef08a;
+}
+.badge.final {
+    background-color: #14532d;
+    color: #86efac;
+}
+
+.alert-banner {
+    padding: 12px 16px;
+    border-radius: var(--radius);
+    margin-bottom: 20px;
+    font-size: 13px;
+}
+.alert-info {
+    background-color: #1e293b;
+    border: 1px solid #334155;
+    color: #93c5fd;
+}
+.alert-success {
+    background-color: #064e3b;
+    border: 1px solid #047857;
+    color: #a7f3d0;
+}
+.alert-danger {
+    background-color: #450a0a;
+    border: 1px solid #991b1b;
+    color: #fecaca;
+}
+
+.review-layout {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+}
+.review-header-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--border-color);
+}
+.badges-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 6px;
+}
+.meta-text {
+    font-size: 12px;
+    color: var(--text-muted);
+}
+.immutable-label {
+    font-size: 12px;
+    color: var(--success);
+    font-weight: 600;
+    padding: 6px 12px;
+    background-color: #052e16;
+    border: 1px solid #14532d;
+    border-radius: var(--radius);
+}
+
+.review-columns {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 24px;
+    align-items: start;
+}
+.section-title {
+    font-size: 16px;
+    font-weight: 600;
+    margin-bottom: 12px;
+}
+.page-preview-wrapper {
+    background-color: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    padding: 16px;
+    margin-bottom: 20px;
+}
+.page-number-tag {
+    font-size: 12px;
+    color: var(--text-secondary);
+    margin-bottom: 8px;
+    font-weight: 500;
+}
+.cv-page-image {
+    width: 100%;
+    height: auto;
+    border-radius: 4px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+    display: block;
+}
+
+.card {
+    background-color: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    padding: 20px;
+    margin-bottom: 20px;
+}
+.card-title {
+    font-size: 15px;
+    font-weight: 600;
+    margin-bottom: 14px;
+}
+.card-header-flex {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 14px;
+}
+.text-warning {
+    color: var(--warning);
+}
+.warning-item {
+    display: flex;
+    gap: 12px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--border-color);
+}
+.warning-item:last-child {
+    border-bottom: none;
+}
+.warning-badge {
+    padding: 3px 6px;
+    background-color: #78350f;
+    color: #fde68a;
+    font-size: 10px;
+    font-weight: 700;
+    border-radius: 4px;
+    height: fit-content;
+}
+.warning-content strong {
+    font-size: 13px;
+    color: var(--text-primary);
+}
+.warning-message {
+    font-size: 12px;
+    color: var(--text-secondary);
+    margin: 4px 0;
+}
+.warning-explanation {
+    font-size: 11px;
+    color: var(--text-muted);
+    font-style: italic;
+}
+
+.form-group {
+    margin-bottom: 16px;
+}
+.label-with-copy {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 6px;
+}
+.label-with-copy label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+.copy-btn {
+    background: transparent;
+    border: none;
+    color: var(--accent);
+    font-size: 11px;
+    cursor: pointer;
+    font-weight: 500;
+}
+.copy-btn:hover {
+    text-decoration: underline;
+}
+.input-field, .textarea-field {
+    width: 100%;
+    padding: 10px 12px;
+    background-color: var(--bg-tertiary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    color: var(--text-primary);
+    font-size: 13px;
+    font-family: inherit;
+}
+.text-readonly {
+    background-color: #171a23;
+    color: #cbd5e1;
+}
+.email-body-area {
+    resize: vertical;
+    line-height: 1.5;
+}
+
+/* Modal Confirmation Dialog */
+.modal-backdrop {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100vh;
+    background-color: rgba(0, 0, 0, 0.7);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 1000;
+}
+.modal-dialog {
+    background-color: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    width: 480px;
+    max-width: 90vw;
+    padding: 24px;
+    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
+}
+.modal-title {
+    font-size: 18px;
+    font-weight: 600;
+    margin-bottom: 16px;
+    color: var(--text-primary);
+}
+.modal-body {
+    font-size: 13px;
+    line-height: 1.6;
+    color: var(--text-secondary);
+    margin-bottom: 24px;
+}
+.warning-lead {
+    color: var(--danger);
+    font-weight: 600;
+    margin-bottom: 8px;
+}
+.modal-footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 12px;
 }
 "#;
 

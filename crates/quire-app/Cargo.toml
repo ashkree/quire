@@ -20,6 +20,7 @@ dioxus = { workspace = true, features = ["desktop"] }
 readability = { workspace = true }
 reqwest = { workspace = true, features = ["default-tls", "charset", "http2"] }
 serde_json = { workspace = true }
+sqlx = { workspace = true, features = ["sqlite"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 tokio-util = { workspace = true }
 tracing = { workspace = true }
@@ -27,6 +28,5 @@ tracing-appender = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
 
 [dev-dependencies]
-sqlx = { workspace = true, features = ["sqlite"] }
 tempfile = { workspace = true }
 
