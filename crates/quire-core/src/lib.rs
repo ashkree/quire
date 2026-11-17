@@ -15,7 +15,7 @@ pub mod snapshot;
 pub mod validate;
 pub mod vault_toml;
 
-pub use db::{data_version, init_pool, seed_default_template, DEFAULT_TEMPLATE};
+pub use db::{data_version, get_data_version, init_pool, seed_default_template, DEFAULT_TEMPLATE};
 pub use error::CoreError;
 pub use intake::*;
 pub use models::*;

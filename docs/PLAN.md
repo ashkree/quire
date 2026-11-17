@@ -113,7 +113,7 @@ The order is deliberate: core and CLI first, MCP and agent next, GUI last. The t
 
 ## M6 — GUI
 
-- [ ] **T6.1 Shell and data refresh.** App window, navigation, background task pattern, `PRAGMA data_version` polling.
+- [x] **T6.1 Shell and data refresh.** App window, navigation, background task pattern, `PRAGMA data_version` polling.
   - Implements: ARCH-2, GUI-8, NFR-2
 - [ ] **T6.2 Draft review.** Build this screen first.
   - Implements: GUI-4

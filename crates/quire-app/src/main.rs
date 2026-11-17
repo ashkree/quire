@@ -1,5 +1,7 @@
 //! Quire application: CLI and Dioxus desktop GUI.
 
+pub mod gui;
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -166,10 +168,7 @@ async fn main() -> ExitCode {
                 run_artifact_export(artifact_id, out).await
             }
         },
-        None => {
-            println!("Quire v{}", env!("CARGO_PKG_VERSION"));
-            ExitCode::SUCCESS
-        }
+        None => gui::run_gui(),
     }
 }
 

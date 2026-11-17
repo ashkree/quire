@@ -101,6 +101,11 @@ pub async fn data_version(pool: &SqlitePool) -> Result<i64, CoreError> {
     Ok(version)
 }
 
+/// Alias for `data_version` (ARCH-2).
+pub async fn get_data_version(pool: &SqlitePool) -> Result<i64, CoreError> {
+    data_version(pool).await
+}
+
 /// Seed the embedded default template if no default template exists (DB-11).
 ///
 /// If a default template already exists, this function does nothing (idempotent).
