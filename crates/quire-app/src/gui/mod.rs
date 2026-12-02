@@ -334,6 +334,7 @@ fn MainWorkspace(pool: PoolProp) -> Element {
 
 pub const GUI_STYLES: &str = r#"
 :root {
+    color-scheme: dark;
     --bg-primary: #0f1117;
     --bg-secondary: #161922;
     --bg-tertiary: #1e2330;
@@ -881,10 +882,26 @@ body, html {
     cursor: not-allowed;
 }
 
+select,
 select.input-field,
 select.form-input,
 .status-select {
+    -webkit-appearance: none;
+    appearance: none;
+    background-color: var(--bg-tertiary);
+    color: var(--text-primary);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2394a3b8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 10px center;
+    background-size: 12px 12px;
+    padding-right: 32px;
     cursor: pointer;
+}
+
+select option,
+select optgroup {
+    background-color: var(--bg-secondary);
+    color: var(--text-primary);
 }
 
 .textarea-field,
@@ -1299,7 +1316,8 @@ select.form-input,
     text-decoration: underline;
 }
 .status-select {
-    padding: 5px 10px;
+    padding: 5px 26px 5px 10px;
+    background-position: right 8px center;
     border-radius: 6px;
     border: 1px solid var(--border-color);
     font-size: 12px;
@@ -2112,5 +2130,14 @@ mod tests {
         // Subsequent poll should report false
         let changed_again = watcher.poll_step(&pool).await.expect("poll step again");
         assert!(!changed_again, "should be false after version caught up");
+    }
+
+    #[test]
+    fn test_gui_styles_dark_select_rules() {
+        assert!(GUI_STYLES.contains("color-scheme: dark;"));
+        assert!(GUI_STYLES.contains("-webkit-appearance: none;"));
+        assert!(GUI_STYLES.contains("appearance: none;"));
+        assert!(GUI_STYLES.contains("select option,"));
+        assert!(GUI_STYLES.contains("select optgroup {"));
     }
 }
