@@ -2010,3 +2010,509 @@ select optgroup {
     display: flex;
     gap: 8px;
 }
+
+/* =========================================================================
+ * Create — 3-Step Application Kit (Details -> Content -> Review & Export)
+ * ========================================================================= */
+
+.kit-resume-select {
+    height: 32px;
+    padding: 0 30px 0 13px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-strong);
+    background-color: var(--bg-card);
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    max-width: 240px;
+    box-shadow: var(--shadow-sm);
+    transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+.kit-resume-select:hover {
+    border-color: var(--text-muted);
+    color: var(--text-primary);
+    background-color: var(--bg-paper-soft);
+}
+.kit-resume-select:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-focus);
+}
+
+/* Minimalist Segmented-Underline Stepper (no chunky circles or boxes) */
+.kit-stepper {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    padding: 2px 2px 6px;
+}
+.kit-step-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+.kit-step-counter {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+}
+.kit-step-context {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 12px;
+    color: var(--text-secondary);
+}
+.kit-step-context-name {
+    font-weight: 600;
+    color: var(--text-primary);
+}
+.kit-fresh-link {
+    background: transparent;
+    border: none;
+    padding: 0;
+    color: var(--accent-text);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.kit-fresh-link:hover {
+    text-decoration: underline;
+}
+
+.kit-step-track {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 16px;
+    width: 100%;
+}
+.kit-step-item {
+    background: transparent;
+    border: none;
+    padding: 2px 0 0;
+    margin: 0;
+    text-align: left;
+    font-family: inherit;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    cursor: default;
+    outline: none;
+}
+.kit-step-item:focus-visible .kit-step-label {
+    color: var(--accent-text);
+}
+.kit-step-label {
+    font-size: 13px;
+    line-height: 1.25;
+    letter-spacing: -0.005em;
+    transition: color 0.14s ease;
+}
+.kit-step-bar {
+    width: 100%;
+    height: 1.5px;
+    border-radius: 999px;
+    background-color: var(--border-color);
+    transition: background-color 0.16s ease, height 0.16s ease, opacity 0.16s ease;
+}
+
+.kit-step-item.active .kit-step-label {
+    color: var(--ink-asphalt);
+    font-weight: 700;
+}
+.kit-step-item.active .kit-step-bar {
+    height: 2.5px;
+    background-color: var(--ink-asphalt);
+}
+
+.kit-step-item.completed {
+    cursor: pointer;
+}
+.kit-step-item.completed .kit-step-label {
+    color: var(--text-primary);
+    font-weight: 500;
+}
+.kit-step-item.completed .kit-step-bar {
+    height: 2px;
+    background-color: var(--accent);
+}
+.kit-step-item.completed:hover .kit-step-label {
+    color: var(--ink-asphalt);
+}
+.kit-step-item.completed:hover .kit-step-bar {
+    background-color: var(--accent-hover);
+}
+
+.kit-step-item.upcoming .kit-step-label {
+    color: var(--text-muted);
+    font-weight: 500;
+}
+.kit-step-item.upcoming .kit-step-bar {
+    height: 1.5px;
+    background-color: var(--border-color);
+}
+.kit-step-item.upcoming.clickable {
+    cursor: pointer;
+}
+.kit-step-item.upcoming.clickable:hover .kit-step-label {
+    color: var(--text-secondary);
+}
+.kit-step-item.upcoming.clickable:hover .kit-step-bar {
+    background-color: var(--border-strong);
+}
+
+/* Step 1 — Details Card & Compact Docked AI Helper Bar */
+.kit-details-card {
+    padding: 0;
+    overflow: hidden;
+}
+.kit-card-body {
+    padding: 22px 26px 20px;
+}
+.kit-ai-bar {
+    background-color: var(--bg-paper-soft);
+    border-top: 1px solid var(--border-subtle);
+    padding: 13px 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.kit-ai-bar-standalone {
+    background-color: var(--bg-card);
+    border: 1px solid var(--border-card);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-card);
+    padding: 14px 20px;
+}
+.kit-ai-bar-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+.kit-ai-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: var(--radius-pill);
+    background-color: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+    color: var(--accent-text);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    flex-shrink: 0;
+}
+.kit-ai-input {
+    flex: 1;
+    min-width: 0;
+    padding: 8px 13px;
+    background-color: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-pill);
+    color: var(--text-primary);
+    font-size: 13px;
+    font-family: inherit;
+    outline: none;
+    transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+.kit-ai-input::placeholder {
+    color: var(--text-muted);
+}
+.kit-ai-input:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-focus);
+}
+.kit-ai-chips {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.kit-ai-chips-label {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    margin-right: 2px;
+}
+.kit-ai-chip {
+    background-color: var(--bg-inset);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-pill);
+    padding: 3px 10px;
+    font-size: 11.5px;
+    font-family: inherit;
+    color: var(--text-secondary);
+    cursor: pointer;
+    transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+.kit-ai-chip:hover:not(:disabled) {
+    background-color: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: var(--accent-text);
+}
+.kit-ai-chip:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+.kit-ai-status {
+    font-size: 12px;
+    color: var(--success-text);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.kit-selection-progress {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 14px 20px;
+    background-color: var(--info-bg);
+    border: 1px solid var(--info-border);
+    border-radius: var(--radius-lg);
+    color: var(--info-text);
+    font-size: 13px;
+}
+.kit-selection-progress-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.kit-footer-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-top: 2px;
+}
+.kit-footer-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-left: auto;
+}
+
+/* Step 2 — Content Curation */
+.kit-content-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+}
+.kit-entry-list {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+.kit-entry-card {
+    background-color: var(--bg-inset);
+    border: 1px solid var(--border-color);
+    border-radius: 14px;
+    padding: 15px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    transition: opacity 0.14s ease, border-color 0.14s ease;
+}
+.kit-entry-card.excluded {
+    opacity: 0.56;
+    border-style: dashed;
+}
+.kit-entry-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+.kit-entry-check-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+    font-size: 14px;
+    color: var(--text-primary);
+}
+.kit-entry-check-label input[type="checkbox"],
+.kit-hl-check {
+    width: 15px;
+    height: 15px;
+    accent-color: var(--ink-asphalt);
+    cursor: pointer;
+    flex-shrink: 0;
+}
+.kit-entry-dates {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--text-muted);
+}
+.kit-hl-list {
+    display: flex;
+    flex-direction: column;
+    border-top: 1px solid var(--border-subtle);
+    padding-top: 6px;
+}
+.kit-hl-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--border-subtle);
+    transition: opacity 0.12s ease;
+}
+.kit-hl-row:last-child {
+    border-bottom: none;
+}
+.kit-hl-row.excluded {
+    opacity: 0.48;
+}
+.kit-hl-row .kit-hl-check {
+    margin-top: 3px;
+}
+.kit-hl-text {
+    flex: 1;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--text-primary);
+    cursor: pointer;
+}
+.kit-hl-controls {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+}
+.kit-add-hl-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--border-color);
+}
+.kit-add-hl-row .input-field {
+    flex: 1;
+    padding: 7px 12px;
+    font-size: 12.5px;
+    background-color: var(--bg-card);
+}
+
+.kit-skills-toggle-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.kit-skill-toggle-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 13px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-color);
+    background-color: var(--bg-inset);
+    color: var(--text-muted);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.kit-skill-toggle-chip:hover {
+    border-color: var(--border-strong);
+    color: var(--text-primary);
+}
+.kit-skill-toggle-chip.selected {
+    background-color: var(--ink-asphalt);
+    border-color: var(--ink-asphalt);
+    color: var(--text-on-asphalt);
+}
+.kit-skill-toggle-chip.selected .kit-skill-cat {
+    color: var(--bg-elevated);
+    opacity: 0.78;
+}
+.kit-skill-cat {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-muted);
+}
+
+/* Step 3 — Review & Export Inline Template Switcher */
+.kit-review-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+    background-color: var(--bg-card);
+    border: 1px solid var(--border-card);
+    border-radius: var(--radius-lg);
+    padding: 13px 20px;
+    box-shadow: var(--shadow-card);
+}
+.kit-template-switcher {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.kit-template-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+.kit-template-pills {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px;
+    background-color: var(--bg-inset);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-pill);
+}
+.kit-template-pill {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    padding: 4px 12px;
+    border-radius: var(--radius-pill);
+    cursor: pointer;
+    transition: background-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+.kit-template-pill:hover {
+    color: var(--text-primary);
+}
+.kit-template-pill.active {
+    background-color: var(--ink-asphalt);
+    color: var(--text-on-asphalt);
+    font-weight: 600;
+    box-shadow: 0 2px 8px rgba(48, 47, 44, 0.16);
+}
+.kit-review-status-group {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+@media (max-width: 720px) {
+    .kit-step-track {
+        gap: 10px;
+    }
+    .kit-ai-bar-row {
+        flex-wrap: wrap;
+    }
+    .kit-footer-actions {
+        flex-wrap: wrap;
+    }
+}

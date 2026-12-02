@@ -502,6 +502,36 @@
       font-size: 11.5px;
       color: #302f2c;
     }
+    .mock-cv-summary {
+      font-family: var(--font-sans);
+      font-size: 11.5px;
+      color: #302f2c;
+      line-height: 1.5;
+    }
+
+    /* Compact 2-page template visual variation for instant switcher feedback */
+    .mock-cv-sheet.tpl-compact {
+      font-family: var(--font-sans);
+      padding: 24px 26px;
+      line-height: 1.38;
+      border-top: 3px solid var(--accent-text);
+    }
+    .mock-cv-sheet.tpl-compact .mock-cv-name {
+      font-size: 19px;
+      letter-spacing: -0.02em;
+    }
+    .mock-cv-sheet.tpl-compact .mock-cv-section {
+      margin-top: 11px;
+    }
+    .mock-cv-sheet.tpl-compact .mock-cv-section-title {
+      padding-bottom: 3px;
+      border-bottom: 1px solid #d9d3c4;
+      color: #302f2c;
+    }
+    .mock-cv-sheet.tpl-compact .mock-cv-bullets {
+      font-size: 11px;
+      gap: 3px;
+    }
 
     /* Artifact version picker row */
     .review-artifact-bar {
@@ -592,9 +622,12 @@
         <div class="content-header-row">
           <div class="content-header-titles">
             <h2 id="header-title">Create</h2>
-            <p class="content-header-subtitle" id="header-subtitle">Generate tailored CVs and outreach drafts, inspect 2x previews, and finalise.</p>
+            <p class="content-header-subtitle" id="header-subtitle">Build a tailored application kit: capture details, curate verbatim content, then preview and export.</p>
           </div>
           <div class="content-header-actions" id="header-actions">
+            <select class="kit-resume-select" id="create-resume-select" aria-label="Resume existing application">
+              <option value="">Resume existing…</option>
+            </select>
             <button class="btn btn-secondary btn-sm" id="create-templates-btn" type="button">Templates</button>
           </div>
         </div>
@@ -604,17 +637,16 @@
         <!-- ===================== CREATE SCREEN ===================== -->
         <section class="preview-screen active" data-screen="create">
           <div class="create-screen-view">
-            <div class="create-toolbar" id="create-toolbar">
-              <div class="vault-subnav-bar create-subnav" id="create-subnav">
-                <button class="subnav-btn active" type="button" data-create-mode="generate">Generate</button>
-                <button class="subnav-btn" type="button" data-create-mode="review">Draft Review</button>
-              </div>
-            </div>
+            <!-- Minimalist Segmented-Underline Step Viewer -->
+            <div class="kit-stepper" id="kit-stepper" aria-label="Application Kit Steps"></div>
 
-            <!-- Generate sub-panel -->
-            <div class="create-subpanel active" data-create-panel="generate" id="create-generate-panel"></div>
+            <!-- Step 1: Details -->
+            <div class="create-subpanel active" data-create-panel="details" id="create-details-panel"></div>
 
-            <!-- Draft Review sub-panel -->
+            <!-- Step 2: Content -->
+            <div class="create-subpanel" data-create-panel="content" id="create-content-panel"></div>
+
+            <!-- Step 3: Review & Export -->
             <div class="create-subpanel" data-create-panel="review" id="create-review-panel"></div>
 
             <!-- Templates sub-panel -->
@@ -718,7 +750,7 @@
     const TAB_META = {
       create: {
         title: "Create",
-        subtitle: "Generate tailored CVs and outreach drafts, inspect 2x previews, and finalise."
+        subtitle: "Build a tailored application kit: capture details, curate verbatim content, then preview and export."
       },
       profile: {
         title: "Profile",
@@ -1102,10 +1134,40 @@ Clara Vance`,
       chatMessages: createInitialChatMessages()
     };
 
+    function createBlankKitState() {
+      const defTpl = store.templates.find((t) => t.is_default) || store.templates[0];
+      return {
+        step: "details", // details | content | review
+        maxReachedStep: 1,
+        appId: null,
+        artifactId: null,
+        templateId: defTpl ? defTpl.id : "tpl-classic",
+        details: {
+          company: "",
+          role: "",
+          source_url: "",
+          jd_text: ""
+        },
+        detailsAiInput: "",
+        detailsAiBusy: false,
+        detailsAiStatus: null,
+        detailsAiTimer: null,
+        fetchBusy: false,
+        selecting: false,
+        selectingMsg: "",
+        selectingTimers: [],
+        content: null,
+        contentAiInput: "",
+        contentAiBusy: false,
+        contentAiStatus: null,
+        contentAiTimer: null
+      };
+    }
+
     // UI State
     const ui = {
       currentTab: "create",
-      currentCreateMode: "generate",
+      currentCreateMode: "details", // details | content | review | templates
       currentProfileSubtab: "profile",
       selectedAppId: "app-oxide",
       selectedTemplateId: "tpl-classic",
@@ -1124,28 +1186,7 @@ Clara Vance`,
       copyBanner: null,
       chatThinking: false,
       chatTimer: null,
-      run: {
-        status: "completed", // idle | running | completed | cancelled
-        elapsed: 24,
-        stepIndex: 4,
-        steps: [
-          "Loading vault snapshot…",
-          "Calling claude via MCP…",
-          "Validating selection…",
-          "Rendering Typst PDF…"
-        ],
-        logs: [
-          { time: "17:42:08", text: "Spawned Claude Code with Quire MCP server (stdio)" },
-          { time: "17:42:11", text: "Tool call: get_application_context (Oxide Computer)" },
-          { time: "17:42:15", text: "Tool call: list_vault_entries (returned 2 entries, 5 verbatim highlights)" },
-          { time: "17:42:26", text: "Tool call: submit_draft — validated verbatim highlights, compiled PDF (1 page)" },
-          { time: "17:42:32", text: "Run finished cleanly (cost: $0.14)." }
-        ],
-        lastCreatedArtifactId: "art-oxide-2",
-        lastCreatedAppId: "app-oxide",
-        timers: [],
-        interval: null
-      }
+      kit: createBlankKitState()
     };
 
     // =========================================================================
@@ -1314,22 +1355,41 @@ ${store.profile.full_name}`
     // Navigation & Header Sync
     // =========================================================================
 
+    function populateResumeSelect() {
+      const sel = document.getElementById("create-resume-select");
+      if (!sel) return;
+      const opts = [
+        `<option value="">Resume existing…</option>`,
+        ...(ui.kit.appId ? [`<option value="__fresh__">+ Start fresh blank kit</option>`] : []),
+        ...store.applications.map((a) => {
+          const latest = getLatestArtifact(a);
+          const tag = latest ? `${latest.state} v${latest.version}` : a.status;
+          return `<option value="${escapeHtml(a.id)}" ${ui.kit.appId === a.id ? "selected" : ""}>${escapeHtml(a.company)} — ${escapeHtml(a.role)} (${escapeHtml(tag)})</option>`;
+        })
+      ];
+      sel.innerHTML = opts.join("");
+    }
+
     function syncCreateHeader() {
       const actionsEl = document.getElementById("header-actions");
       const btn = document.getElementById("create-templates-btn");
-      const toolbar = document.getElementById("create-toolbar");
+      const resumeSel = document.getElementById("create-resume-select");
+      const stepper = document.getElementById("kit-stepper");
       if (ui.currentTab === "create") {
         actionsEl.style.display = "flex";
+        populateResumeSelect();
         if (ui.currentCreateMode === "templates") {
           document.getElementById("header-title").textContent = "Templates";
           document.getElementById("header-subtitle").textContent = "Customize Typst CV templates and target page counts with compile-time validation.";
           btn.textContent = "← Back to Create";
-          toolbar.style.display = "none";
+          if (resumeSel) resumeSel.style.display = "none";
+          if (stepper) stepper.style.display = "none";
         } else {
           document.getElementById("header-title").textContent = TAB_META.create.title;
           document.getElementById("header-subtitle").textContent = TAB_META.create.subtitle;
           btn.textContent = "Templates";
-          toolbar.style.display = "flex";
+          if (resumeSel) resumeSel.style.display = "inline-block";
+          if (stepper) stepper.style.display = "flex";
         }
       } else {
         actionsEl.style.display = "none";
@@ -1337,33 +1397,31 @@ ${store.profile.full_name}`
     }
 
     function setCreateMode(mode) {
-      ui.currentCreateMode = mode;
-      document.querySelectorAll("#create-subnav .subnav-btn").forEach((b) => {
-        b.classList.toggle("active", b.dataset.createMode === mode);
-      });
+      const valid = ["details", "content", "review", "templates"];
+      const normalized = mode === "generate" ? "content" : (valid.includes(mode) ? mode : "details");
+      ui.currentCreateMode = normalized;
+      if (normalized !== "templates") {
+        ui.kit.step = normalized;
+      }
       document.querySelectorAll(".create-subpanel").forEach((p) => {
-        p.classList.toggle("active", p.dataset.createPanel === mode);
+        p.classList.toggle("active", p.dataset.createPanel === normalized);
       });
       syncCreateHeader();
       renderCreate();
     }
 
     function openCreateMode(mode, appId, artifactId) {
-      if (appId) ui.selectedAppId = appId;
-      if (artifactId) {
-        ui.selectedArtifactId = artifactId;
-      } else if (appId) {
-        const app = getAppById(appId);
-        const latest = getLatestArtifact(app);
-        if (latest) ui.selectedArtifactId = latest.id;
+      const targetStep = mode === "generate" ? "content" : (mode || "content");
+      if (appId) {
+        loadAppIntoKit(appId, targetStep, artifactId);
       }
       switchTab("create");
-      setCreateMode(mode);
+      setCreateMode(targetStep);
     }
 
     function switchTab(tabId) {
       if (tabId === "create" && ui.currentTab === "create" && ui.currentCreateMode === "templates") {
-        setCreateMode("generate");
+        setCreateMode(ui.kit.step || "details");
       }
       ui.currentTab = tabId;
       document.querySelectorAll("#nav-links .rail-icon-btn").forEach((btn) => {
@@ -1396,12 +1454,25 @@ ${store.profile.full_name}`
       btn.addEventListener("click", () => switchTab(btn.dataset.tab));
     });
 
-    document.querySelectorAll("#create-subnav .subnav-btn").forEach((btn) => {
-      btn.addEventListener("click", () => setCreateMode(btn.dataset.createMode));
+    document.getElementById("create-templates-btn").addEventListener("click", () => {
+      setCreateMode(ui.currentCreateMode === "templates" ? (ui.kit.step || "details") : "templates");
     });
 
-    document.getElementById("create-templates-btn").addEventListener("click", () => {
-      setCreateMode(ui.currentCreateMode === "templates" ? "generate" : "templates");
+    document.getElementById("create-resume-select").addEventListener("change", (e) => {
+      const val = e.target.value;
+      if (!val) return;
+      if (val === "__fresh__") {
+        resetKitToFresh();
+        showToast("Started a fresh blank Application Kit.", "info", 2400);
+        return;
+      }
+      const app = store.applications.find((a) => a.id === val);
+      if (!app) return;
+      const latest = getLatestArtifact(app);
+      const targetStep = latest ? "review" : "content";
+      loadAppIntoKit(app.id, targetStep, latest ? latest.id : null);
+      setCreateMode(targetStep);
+      showToast(`Loaded ${app.company} into ${targetStep === "review" ? "Review & Export" : "Content"}.`, "info", 2600);
     });
 
     document.querySelectorAll("#vault-subnav .subnav-btn").forEach((btn) => {
@@ -1409,240 +1480,975 @@ ${store.profile.full_name}`
     });
 
     // =========================================================================
-    // CREATE SCREEN: Generate, Draft Review, Templates
+    // CREATE SCREEN: 3-Step Application Kit (Details -> Content -> Review & Export)
     // =========================================================================
 
-    function clearRunTimers() {
-      ui.run.timers.forEach((t) => clearTimeout(t));
-      ui.run.timers = [];
-      if (ui.run.interval) {
-        clearInterval(ui.run.interval);
-        ui.run.interval = null;
+    const DETAILS_AI_PRESETS = [
+      {
+        label: "Staff Rust at Stripe",
+        company: "Stripe",
+        role: "Staff Systems Engineer — Ledger Storage",
+        source_url: "https://stripe.com/jobs/listing/staff-systems-ledger-storage",
+        jd_text: "Design and scale high-reliability Rust storage engines and deterministic transaction pipelines powering global financial infrastructure.\n\nWhat we look for:\n• Deep production experience in Rust, storage engines, WAL compaction, and low-latency I/O.\n• Track record building crash-safe distributed systems with property-based or simulation testing.\n• Technical leadership mentoring engineers across core infrastructure teams."
+      },
+      {
+        label: "Principal Storage at Databricks",
+        company: "Databricks",
+        role: "Principal Storage Engine Engineer",
+        source_url: "https://databricks.com/company/careers/engineering/principal-storage",
+        jd_text: "Architect next-generation local-first caching, NVMe storage replication, and high-throughput ingestion pipelines for Delta Lake compute clusters.\n\nRequirements:\n• 8+ years in systems programming (Rust, C++, or Go) and Linux storage performance.\n• Hands-on experience with io_uring, SQLite/WAL internals, and zero-downtime data migration.\n• Ability to drive architectural decisions across distributed engineering orgs."
+      },
+      {
+        label: "Local-first Sync at Figma",
+        company: "Figma",
+        role: "Staff Sync & Local-First Engineer",
+        source_url: "https://figma.com/careers/staff-sync-local-first",
+        jd_text: "Build ultra-responsive local-first state synchronization, incremental snapshot compaction, and resilient client storage for millions of collaborative design files.\n\nRequirements:\n• Strong expertise in Rust, TypeScript, and deterministic client-server sync protocols.\n• Proven history eliminating data-loss edge cases and cutting p99 write latency.\n• Passion for developer tooling and fast, reliable desktop/web runtimes."
+      }
+    ];
+
+    const CONTENT_AI_CHIPS = [
+      "Focus more on Rust",
+      "Shorten outreach email",
+      "Emphasize leadership",
+      "Trim to top 3 highlights"
+    ];
+
+    function clearKitTimers() {
+      if (ui.kit.detailsAiTimer) {
+        clearTimeout(ui.kit.detailsAiTimer);
+        ui.kit.detailsAiTimer = null;
+      }
+      if (ui.kit.contentAiTimer) {
+        clearTimeout(ui.kit.contentAiTimer);
+        ui.kit.contentAiTimer = null;
+      }
+      ui.kit.selectingTimers.forEach((t) => clearTimeout(t));
+      ui.kit.selectingTimers = [];
+    }
+
+    function resetKitToFresh() {
+      clearKitTimers();
+      ui.kit = createBlankKitState();
+      ui.copyBanner = null;
+      setCreateMode("details");
+    }
+
+    function buildInitialKitContent(app, existingArtifact) {
+      const p = store.profile;
+      const activeEntries = p.entries.filter((e) => !e.archived);
+      const jdLower = `${app.company || ""} ${app.role || ""} ${app.jd_text || ""}`.toLowerCase();
+
+      const entries = activeEntries.map((entry) => {
+        const scoredHls = entry.highlights.map((hl, idx) => {
+          const bodyLower = hl.body.toLowerCase();
+          let score = 0;
+          ["rust", "sqlite", "wal", "sync", "nvme", "linux", "io_uring", "mentor", "latency", "sandbox", "local-first"].forEach((kw) => {
+            if (jdLower.includes(kw) && bodyLower.includes(kw)) score += 2;
+          });
+          return { id: hl.id, score, idx };
+        });
+        scoredHls.sort((a, b) => (b.score - a.score) || (a.idx - b.idx));
+        const highlightOrder = scoredHls.map((h) => h.id);
+        return {
+          entryId: entry.id,
+          included: true,
+          highlightOrder,
+          includedHighlightIds: [...highlightOrder]
+        };
+      });
+
+      const selectedSkillIds = p.skills
+        .filter((sk, idx) => {
+          const nm = sk.name.toLowerCase();
+          if (jdLower.includes(nm.split(" ")[0])) return true;
+          return idx < 6;
+        })
+        .map((sk) => sk.id);
+
+      const leadEntry = activeEntries[0];
+      const leadHl = leadEntry && leadEntry.highlights[0]
+        ? leadEntry.highlights[0].body
+        : "shipping reliable, local-first Rust systems";
+
+      const domainGuess = slugify(app.company || "company").replace(/-/g, "") + ".com";
+      const summary = `Staff systems engineer specializing in Rust, embedded storage internals, and deterministic local-first sync — tailored for ${app.company}'s ${app.role} team with a proven track record cutting p99 write latency by 87% and operating zero-data-loss storage pipelines.`;
+
+      return {
+        summary,
+        entries,
+        selectedSkillIds: selectedSkillIds.length > 0 ? selectedSkillIds : p.skills.map((s) => s.id),
+        email_to: (existingArtifact && existingArtifact.email_to) || `hiring@${domainGuess}`,
+        email_subject: (existingArtifact && existingArtifact.email_subject) || `Application: ${app.role} — ${p.full_name}`,
+        email_body: (existingArtifact && existingArtifact.email_body) || `Hello ${app.company} team,
+
+I'm excited to apply for the ${app.role} role. My recent work maps closely to what you're building — including: ${leadHl}
+
+I've attached a tailored CV assembled from my verified career profile and would love to discuss how I can contribute to ${app.company}.
+
+Warm regards,
+${p.full_name}`
+      };
+    }
+
+    function syncKitContentWithProfile(content) {
+      if (!content) return;
+      const activeEntries = store.profile.entries.filter((e) => !e.archived);
+      const activeEntryIds = new Set(activeEntries.map((e) => e.id));
+
+      // Remove entries that no longer exist or were archived
+      content.entries = content.entries.filter((ce) => activeEntryIds.has(ce.entryId));
+
+      // Add any newly created active entries
+      activeEntries.forEach((entry) => {
+        let ce = content.entries.find((item) => item.entryId === entry.id);
+        if (!ce) {
+          ce = {
+            entryId: entry.id,
+            included: true,
+            highlightOrder: entry.highlights.map((h) => h.id),
+            includedHighlightIds: entry.highlights.map((h) => h.id)
+          };
+          content.entries.push(ce);
+        } else {
+          const validHlIds = new Set(entry.highlights.map((h) => h.id));
+          ce.highlightOrder = ce.highlightOrder.filter((id) => validHlIds.has(id));
+          ce.includedHighlightIds = ce.includedHighlightIds.filter((id) => validHlIds.has(id));
+          entry.highlights.forEach((h) => {
+            if (!ce.highlightOrder.includes(h.id)) {
+              ce.highlightOrder.push(h.id);
+              ce.includedHighlightIds.push(h.id);
+            }
+          });
+        }
+      });
+
+      const validSkillIds = new Set(store.profile.skills.map((s) => s.id));
+      content.selectedSkillIds = content.selectedSkillIds.filter((id) => validSkillIds.has(id));
+    }
+
+    function loadAppIntoKit(appId, targetStep = "content", artifactId = null) {
+      clearKitTimers();
+      const app = store.applications.find((a) => a.id === appId);
+      if (!app) return;
+      const latest = artifactId
+        ? (app.artifacts.find((ar) => ar.id === artifactId) || getLatestArtifact(app))
+        : getLatestArtifact(app);
+
+      if (!app.kitContent) {
+        app.kitContent = buildInitialKitContent(app, latest);
+      } else {
+        syncKitContentWithProfile(app.kitContent);
+      }
+
+      const defTpl = store.templates.find((t) => t.is_default) || store.templates[0];
+      ui.kit = {
+        ...createBlankKitState(),
+        step: targetStep,
+        maxReachedStep: latest ? 3 : (targetStep === "review" ? 3 : 2),
+        appId: app.id,
+        artifactId: latest ? latest.id : null,
+        templateId: (latest && latest.template_id) || (defTpl ? defTpl.id : "tpl-classic"),
+        details: {
+          company: app.company || "",
+          role: app.role || "",
+          source_url: app.source_url || "",
+          jd_text: app.jd_text || ""
+        },
+        content: app.kitContent
+      };
+      ui.selectedAppId = app.id;
+      if (latest) ui.selectedArtifactId = latest.id;
+      ui.copyBanner = null;
+    }
+
+    function computeSelectedStats(kitContent) {
+      if (!kitContent) return { entryCount: 0, highlightCount: 0, skillCount: 0 };
+      let entryCount = 0;
+      let highlightCount = 0;
+      kitContent.entries.forEach((ce) => {
+        if (!ce.included) return;
+        const entry = store.profile.entries.find((e) => e.id === ce.entryId && !e.archived);
+        if (!entry) return;
+        entryCount += 1;
+        highlightCount += ce.includedHighlightIds.filter((id) => entry.highlights.some((h) => h.id === id)).length;
+      });
+      return {
+        entryCount,
+        highlightCount,
+        skillCount: kitContent.selectedSkillIds.length
+      };
+    }
+
+    function computeDeterministicWarnings(kitContent, tpl, existingWarnings = []) {
+      const prevDismissed = new Map((existingWarnings || []).map((w) => [w.code, w.dismissed]));
+      const stats = computeSelectedStats(kitContent);
+      const warnings = [];
+
+      if (stats.highlightCount === 0) {
+        warnings.push({
+          id: "warn-no-hl",
+          code: "NO_HIGHLIGHTS",
+          title: "No Verbatim Highlights Selected",
+          message: "Your CV currently includes 0 achievement bullets. Go back to Content to check at least one highlight.",
+          explanation: "Advisory — recruiters scan impact bullets first.",
+          dismissed: prevDismissed.get("NO_HIGHLIGHTS") || false
+        });
+      } else if (tpl && tpl.page_target === 1 && stats.highlightCount >= 5) {
+        warnings.push({
+          id: "warn-density",
+          code: "HIGHLIGHT_DENSITY",
+          title: "Compact Page Margin",
+          message: `Page 1 includes ${stats.highlightCount} verbatim highlights (~94% fill); adding more may overflow to page 2.`,
+          explanation: "Advisory only — switch to compact-two-page or trim 1 highlight in Content if desired.",
+          dismissed: prevDismissed.get("HIGHLIGHT_DENSITY") || false
+        });
+      }
+
+      if (kitContent && kitContent.summary && kitContent.summary.length > 340) {
+        warnings.push({
+          id: "warn-summary",
+          code: "SUMMARY_LENGTH",
+          title: "Long Tailored Summary",
+          message: `Summary is ${kitContent.summary.length} characters; keeping it under 320 characters preserves breathing room.`,
+          explanation: "Advisory only — shorten in Step 2 (Content) if you prefer tighter density.",
+          dismissed: prevDismissed.get("SUMMARY_LENGTH") || false
+        });
+      }
+
+      return warnings;
+    }
+
+    function ensureKitArtifact(createNewDraftIfFinal = false) {
+      const app = store.applications.find((a) => a.id === ui.kit.appId);
+      if (!app) return { app: null, artifact: null };
+      const tpl = getTemplateById(ui.kit.templateId);
+      const content = ui.kit.content || buildInitialKitContent(app, getLatestArtifact(app));
+      ui.kit.content = content;
+      app.kitContent = content;
+
+      let artifact = ui.kit.artifactId ? app.artifacts.find((ar) => ar.id === ui.kit.artifactId) : null;
+      if (!artifact || (createNewDraftIfFinal && artifact.state === "final")) {
+        const nextVersion = app.artifacts.reduce((m, a) => Math.max(m, a.version), 0) + 1;
+        artifact = {
+          id: nextId("art"),
+          version: nextVersion,
+          state: "draft",
+          template_id: tpl ? tpl.id : "tpl-classic",
+          created_at: nowIso(),
+          pages: tpl ? tpl.page_target : 1,
+          warnings: computeDeterministicWarnings(content, tpl, []),
+          email_to: content.email_to,
+          email_subject: content.email_subject,
+          email_body: content.email_body
+        };
+        app.artifacts.push(artifact);
+        ui.kit.artifactId = artifact.id;
+        ui.selectedArtifactId = artifact.id;
+      } else if (artifact.state !== "final") {
+        artifact.template_id = tpl ? tpl.id : artifact.template_id;
+        artifact.pages = tpl ? tpl.page_target : 1;
+        artifact.warnings = computeDeterministicWarnings(content, tpl, artifact.warnings);
+        artifact.email_to = content.email_to;
+        artifact.email_subject = content.email_subject;
+        artifact.email_body = content.email_body;
+      }
+
+      return { app, artifact };
+    }
+
+    function renderKitStepper() {
+      const el = document.getElementById("kit-stepper");
+      if (!el) return;
+      const stepOrder = [
+        { key: "details", num: 1, label: "Details" },
+        { key: "content", num: 2, label: "Content" },
+        { key: "review", num: 3, label: "Review & Export" }
+      ];
+      const activeStepObj = stepOrder.find((s) => s.key === ui.kit.step) || stepOrder[0];
+      const activeNum = activeStepObj.num;
+      const app = ui.kit.appId ? store.applications.find((a) => a.id === ui.kit.appId) : null;
+
+      const itemsHtml = stepOrder.map((s) => {
+        let cls = "upcoming";
+        let clickable = false;
+        if (s.num === activeNum) {
+          cls = "active";
+        } else if (s.num < activeNum || s.num <= ui.kit.maxReachedStep) {
+          cls = s.num < activeNum ? "completed" : "upcoming clickable";
+          clickable = true;
+        }
+        return `
+          <button class="kit-step-item ${cls}" type="button" data-kit-step="${s.key}" ${clickable ? "" : (s.num === activeNum ? 'aria-current="step"' : "disabled")}>
+            <span class="kit-step-label">${s.label}</span>
+            <span class="kit-step-bar" aria-hidden="true"></span>
+          </button>
+        `;
+      }).join("");
+
+      const contextHtml = app
+        ? `<div class="kit-step-context">
+             <span>Kit: <span class="kit-step-context-name">${escapeHtml(app.company)} — ${escapeHtml(app.role)}</span></span>
+             <button class="kit-fresh-link" type="button" id="kit-start-fresh-btn">+ Start fresh</button>
+           </div>`
+        : `<div class="kit-step-context"><span>New Application Kit</span></div>`;
+
+      el.innerHTML = `
+        <div class="kit-step-meta">
+          <span class="kit-step-counter">Step ${activeNum} of 3</span>
+          ${contextHtml}
+        </div>
+        <div class="kit-step-track">${itemsHtml}</div>
+      `;
+
+      el.querySelectorAll("[data-kit-step]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const target = btn.dataset.kitStep;
+          if (target === ui.kit.step) return;
+          if (target === "review") {
+            ensureKitArtifact();
+          }
+          setCreateMode(target);
+        });
+      });
+
+      const freshBtn = document.getElementById("kit-start-fresh-btn");
+      if (freshBtn) {
+        freshBtn.addEventListener("click", () => {
+          resetKitToFresh();
+          showToast("Started a fresh blank Application Kit.", "info", 2200);
+        });
       }
     }
 
-    function startSimulatedRun() {
-      if (ui.run.status === "running") return;
-      const app = getAppById(ui.selectedAppId);
-      const tpl = getTemplateById(ui.selectedTemplateId);
-      if (!app) {
-        showToast("Add an application first before generating a CV.", "warning");
+    // -------------------------------------------------------------------------
+    // Step 1: Details
+    // -------------------------------------------------------------------------
+
+    function applyDetailsFromAiNote(rawNote) {
+      const note = rawNote.trim();
+      if (!note || ui.kit.detailsAiBusy) return;
+
+      ui.kit.detailsAiInput = note;
+      ui.kit.detailsAiBusy = true;
+      ui.kit.detailsAiStatus = null;
+      renderCreateDetails();
+
+      const driver = DRIVER_META[store.activeDriver];
+      ui.kit.detailsAiTimer = setTimeout(() => {
+        ui.kit.detailsAiBusy = false;
+        ui.kit.detailsAiTimer = null;
+
+        const preset = DETAILS_AI_PRESETS.find((p) => p.label.toLowerCase() === note.toLowerCase());
+        if (preset) {
+          ui.kit.details.company = preset.company;
+          ui.kit.details.role = preset.role;
+          ui.kit.details.source_url = preset.source_url;
+          ui.kit.details.jd_text = preset.jd_text;
+        } else {
+          // Parse rough note heuristically: "Role at Company ..." or fallback
+          const atMatch = note.match(/(.+?)\s+(?:at|@)\s+([A-Z][A-Za-z0-9.& -]{1,30})/i);
+          const company = atMatch ? atMatch[2].trim().replace(/[.,;:]+$/, "") : "Vercel";
+          const role = atMatch ? atMatch[1].trim() : "Staff Systems Engineer";
+          ui.kit.details.company = company.charAt(0).toUpperCase() + company.slice(1);
+          ui.kit.details.role = role.charAt(0).toUpperCase() + role.slice(1);
+          ui.kit.details.source_url = `https://careers.${slugify(company)}.com/${slugify(role)}`;
+          ui.kit.details.jd_text = `${ui.kit.details.company} is hiring a ${ui.kit.details.role}.\n\nContext captured from your note:\n${note}\n\nKey focus areas:\n• Production Rust / systems architecture and low-latency reliability.\n• Local-first data pipelines, deterministic testing, and developer experience.`;
+        }
+
+        ui.kit.detailsAiInput = "";
+        ui.kit.detailsAiStatus = `Filled Company, Role, URL, and Job Description via ${driver.shortLabel}.`;
+        showToast(`Details filled for ${ui.kit.details.company}!`, "success", 2600);
+        renderCreateDetails();
+      }, 520);
+    }
+
+    function startContinueToContent() {
+      const d = ui.kit.details;
+      if (!d.company.trim() || !d.role.trim() || !d.jd_text.trim()) {
+        showToast("Fill in Company, Role, and Job Description (or use the AI helper below).", "warning");
         return;
       }
 
-      clearRunTimers();
-      const driver = DRIVER_META[store.activeDriver];
-      const activeEntries = store.profile.entries.filter((e) => !e.archived);
-      const totalHighlights = activeEntries.reduce((s, e) => s + e.highlights.length, 0);
-
-      ui.run.status = "running";
-      ui.run.elapsed = 0;
-      ui.run.stepIndex = 0;
-      ui.run.steps = [
-        "Loading vault snapshot…",
-        `Calling ${driver.id} via MCP…`,
-        "Validating selection…",
-        "Rendering Typst PDF…"
-      ];
-      ui.run.logs = [
-        { time: nowTimeFull(), text: `Spawned ${driver.fullLabel} with Quire MCP server (stdio)` },
-        { time: nowTimeFull(), text: `Loaded vault snapshot (${activeEntries.length} entries, ${totalHighlights} verbatim highlights)` }
-      ];
-      renderCreateGenerate();
-
-      ui.run.interval = setInterval(() => {
-        ui.run.elapsed += 1;
-        const timerEl = document.getElementById("run-elapsed-val");
-        if (timerEl) {
-          const mins = String(Math.floor(ui.run.elapsed / 60)).padStart(2, "0");
-          const secs = String(ui.run.elapsed % 60).padStart(2, "0");
-          timerEl.textContent = `${mins}:${secs}`;
-        }
-      }, 1000);
-
-      ui.run.timers.push(setTimeout(() => {
-        if (ui.run.status !== "running") return;
-        ui.run.stepIndex = 1;
-        ui.run.logs.push({ time: nowTimeFull(), text: `Tool call: get_application_context (${app.company} — ${app.role})` });
-        ui.run.logs.push({ time: nowTimeFull(), text: `Tool call: list_vault_entries via ${driver.id} MCP bridge` });
-        renderCreateGenerate();
-      }, 850));
-
-      ui.run.timers.push(setTimeout(() => {
-        if (ui.run.status !== "running") return;
-        ui.run.stepIndex = 2;
-        ui.run.logs.push({ time: nowTimeFull(), text: `Validating verbatim highlights (INV-2) and JSON payload (INV-3)…` });
-        renderCreateGenerate();
-      }, 1750));
-
-      ui.run.timers.push(setTimeout(() => {
-        if (ui.run.status !== "running") return;
-        ui.run.stepIndex = 3;
-        ui.run.logs.push({ time: nowTimeFull(), text: `Compiling embedded Typst template "${tpl ? tpl.name : "classic-editorial"}" (${tpl ? tpl.page_target : 1}p target)…` });
-        renderCreateGenerate();
-      }, 2550));
-
-      ui.run.timers.push(setTimeout(() => {
-        if (ui.run.status !== "running") return;
-        clearRunTimers();
-        const artifact = createDraftArtifactForApp(app, tpl ? tpl.id : null);
-        ui.run.status = "completed";
-        ui.run.stepIndex = 4;
-        ui.run.lastCreatedArtifactId = artifact.id;
-        ui.run.lastCreatedAppId = app.id;
-        ui.selectedArtifactId = artifact.id;
-        ui.run.logs.push({ time: nowTimeFull(), text: `Saved Draft v${artifact.version} (${artifact.pages} page, ${artifact.warnings.length} warning).` });
-        showToast(`Draft v${artifact.version} generated for ${app.company}!`, "success");
-        renderApplications();
-        setCreateMode("review");
-      }, 3350));
-    }
-
-    function cancelSimulatedRun() {
-      if (ui.run.status !== "running") return;
-      clearRunTimers();
-      ui.run.status = "cancelled";
-      ui.run.logs.push({ time: nowTimeFull(), text: "Run cancelled by user — child process terminated cleanly." });
-      showToast("CV generation cancelled.", "warning");
-      renderCreateGenerate();
-    }
-
-    function renderCreateGenerate() {
-      const container = document.getElementById("create-generate-panel");
-      const appOptions = store.applications.map((a) =>
-        `<option value="${escapeHtml(a.id)}" ${a.id === ui.selectedAppId ? "selected" : ""}>${escapeHtml(a.company)} — ${escapeHtml(a.role)} (${escapeHtml(a.status)})</option>`
-      ).join("");
-
-      const tplOptions = store.templates.map((t) =>
-        `<option value="${escapeHtml(t.id)}" ${t.id === ui.selectedTemplateId ? "selected" : ""}>${escapeHtml(t.name)} (${t.page_target}p${t.is_default ? " · default" : ""})</option>`
-      ).join("");
-
-      const mins = String(Math.floor(ui.run.elapsed / 60)).padStart(2, "0");
-      const secs = String(ui.run.elapsed % 60).padStart(2, "0");
-
-      let statusText = "Ready";
-      let statusClass = "text-muted";
-      if (ui.run.status === "running") {
-        statusText = `Running (${ui.run.steps[ui.run.stepIndex] || "Working…"})`;
-        statusClass = "text-info";
-      } else if (ui.run.status === "completed") {
-        const lastApp = getAppById(ui.run.lastCreatedAppId);
-        const lastArt = lastApp ? lastApp.artifacts.find((a) => a.id === ui.run.lastCreatedArtifactId) : null;
-        statusText = lastArt ? `Completed (Draft v${lastArt.version} saved)` : "Completed";
-        statusClass = "text-success";
-      } else if (ui.run.status === "cancelled") {
-        statusText = "Cancelled";
-        statusClass = "text-warning";
+      // Create or update application in store
+      let app = ui.kit.appId ? store.applications.find((a) => a.id === ui.kit.appId) : null;
+      if (!app) {
+        app = {
+          id: nextId("app"),
+          company: d.company.trim(),
+          role: d.role.trim(),
+          status: "new",
+          source_url: d.source_url.trim(),
+          jd_text: d.jd_text.trim(),
+          created_at: todayDate(),
+          artifacts: []
+        };
+        store.applications.unshift(app);
+        ui.kit.appId = app.id;
+        ui.selectedAppId = app.id;
+      } else {
+        app.company = d.company.trim();
+        app.role = d.role.trim();
+        app.source_url = d.source_url.trim();
+        app.jd_text = d.jd_text.trim();
       }
 
-      const stepsHtml = ui.run.steps.map((label, idx) => {
-        let cls = "";
-        let icon = "○";
-        if (ui.run.status === "cancelled" && idx === ui.run.stepIndex) {
-          cls = "cancelled";
-          icon = "✕";
-        } else if (idx < ui.run.stepIndex) {
-          cls = "done";
-          icon = "✓";
-        } else if (ui.run.status === "running" && idx === ui.run.stepIndex) {
-          cls = "active";
-          icon = "…";
-        }
-        return `<div class="run-step-pill ${cls}"><span class="run-step-icon">${icon}</span><span>${escapeHtml(label)}</span></div>`;
-      }).join("");
+      // If content was already curated for this app, jump right into Step 2
+      if (ui.kit.content && app.kitContent) {
+        syncKitContentWithProfile(ui.kit.content);
+        ui.kit.maxReachedStep = Math.max(ui.kit.maxReachedStep, 2);
+        renderApplications();
+        setCreateMode("content");
+        return;
+      }
 
-      const logsHtml = ui.run.logs.map((l) =>
-        `<div class="console-line"><span class="console-time font-mono">${escapeHtml(l.time)}</span><span class="console-desc">${escapeHtml(l.text)}</span></div>`
+      // Otherwise run brief simulated AI selection with working Cancel
+      clearKitTimers();
+      const driver = DRIVER_META[store.activeDriver];
+      ui.kit.selecting = true;
+      ui.kit.selectingMsg = `Reading Profile vault & job description via ${driver.shortLabel}…`;
+      renderCreateDetails();
+
+      ui.kit.selectingTimers.push(setTimeout(() => {
+        if (!ui.kit.selecting) return;
+        ui.kit.selectingMsg = `Selecting verbatim highlights (INV-2), skills & drafting outreach email…`;
+        renderCreateDetails();
+      }, 650));
+
+      ui.kit.selectingTimers.push(setTimeout(() => {
+        if (!ui.kit.selecting) return;
+        clearKitTimers();
+        ui.kit.selecting = false;
+        ui.kit.selectingMsg = "";
+        const curated = buildInitialKitContent(app, getLatestArtifact(app));
+        app.kitContent = curated;
+        ui.kit.content = curated;
+        ui.kit.maxReachedStep = Math.max(ui.kit.maxReachedStep, 2);
+        renderApplications();
+        showToast(`AI curated content for ${app.company} — review & tweak before rendering.`, "success", 3200);
+        setCreateMode("content");
+      }, 1350));
+    }
+
+    function cancelKitSelection() {
+      if (!ui.kit.selecting) return;
+      clearKitTimers();
+      ui.kit.selecting = false;
+      ui.kit.selectingMsg = "";
+      showToast("Content selection cancelled.", "warning", 2400);
+      renderCreateDetails();
+    }
+
+    function renderCreateDetails() {
+      const container = document.getElementById("create-details-panel");
+      if (!container) return;
+      const d = ui.kit.details;
+      const driver = DRIVER_META[store.activeDriver];
+
+      const chipsHtml = DETAILS_AI_PRESETS.map((p) =>
+        `<button class="kit-ai-chip" type="button" data-details-preset="${escapeHtml(p.label)}" ${ui.kit.detailsAiBusy || ui.kit.selecting ? "disabled" : ""}>${escapeHtml(p.label)}</button>`
       ).join("");
 
-      const lastApp = getAppById(ui.run.lastCreatedAppId);
-      const lastArt = lastApp ? lastApp.artifacts.find((a) => a.id === ui.run.lastCreatedArtifactId) : null;
-
       container.innerHTML = `
-        <div class="run-screen-view">
-          <div class="card run-config-card">
-            <h3 class="card-title">Compose Tailored Draft</h3>
-            <div class="run-controls-row">
-              <div class="form-group app-selector-group">
-                <label class="form-label">Target Application</label>
-                <select class="form-input" id="gen-app-select" ${ui.run.status === "running" ? "disabled" : ""}>${appOptions}</select>
-              </div>
-              <div class="form-group" style="min-width: 190px; margin-bottom: 0;">
-                <label class="form-label">Template</label>
-                <select class="form-input" id="gen-tpl-select" ${ui.run.status === "running" ? "disabled" : ""}>${tplOptions}</select>
-              </div>
-              <div class="form-group" style="min-width: 195px; margin-bottom: 0;">
-                <label class="form-label">Agent Driver</label>
-                <select class="form-input" id="gen-driver-select" ${ui.run.status === "running" ? "disabled" : ""}>
-                  <option value="claude" ${store.activeDriver === "claude" ? "selected" : ""}>Claude Code (claude)</option>
-                  <option value="agy" ${store.activeDriver === "agy" ? "selected" : ""}>Antigravity CLI (agy)</option>
-                </select>
-              </div>
-              <div class="run-buttons-group">
-                ${ui.run.status === "running"
-                  ? `<button class="btn btn-danger" type="button" id="gen-cancel-btn">Cancel</button>`
-                  : `<button class="btn btn-primary btn-start-run" type="button" id="gen-start-btn">Generate CV</button>`
-                }
+        <div class="card kit-details-card">
+          <div class="kit-card-body">
+            <div class="card-header-flex" style="margin-bottom: 14px;">
+              <div>
+                <h3 class="card-title">Application Details</h3>
+                <p class="card-subtitle" style="margin-bottom: 0;">Start with a job posting URL, paste the description, or describe the role in the AI bar below.</p>
               </div>
             </div>
-            <div class="run-steps-list">${stepsHtml}</div>
-          </div>
 
-          <div class="run-status-bar">
-            <div class="status-indicator-col">
-              <span class="status-label">Status:</span>
-              <span class="status-val ${statusClass}">${escapeHtml(statusText)}</span>
+            <div class="form-row-2col">
+              <div class="form-group">
+                <label>Company *</label>
+                <input type="text" class="input-field" id="kit-company" value="${escapeHtml(d.company)}" placeholder="e.g. Stripe" ${ui.kit.selecting ? "disabled" : ""} />
+              </div>
+              <div class="form-group">
+                <label>Role / Title *</label>
+                <input type="text" class="input-field" id="kit-role" value="${escapeHtml(d.role)}" placeholder="e.g. Staff Systems Engineer" ${ui.kit.selecting ? "disabled" : ""} />
+              </div>
             </div>
-            <div class="elapsed-timer-col">
-              <span class="timer-label">Elapsed:</span>
-              <span class="timer-val font-mono" id="run-elapsed-val">${mins}:${secs}</span>
+
+            <div class="form-group">
+              <label>Posting URL</label>
+              <div class="url-fetch-row">
+                <input type="url" class="input-field" id="kit-url" value="${escapeHtml(d.source_url)}" placeholder="https://company.com/careers/role" ${ui.kit.selecting ? "disabled" : ""} />
+                <button class="btn btn-secondary btn-sm" type="button" id="kit-fetch-btn" ${ui.kit.fetchBusy || ui.kit.selecting ? "disabled" : ""}>${ui.kit.fetchBusy ? "Fetching…" : "Fetch"}</button>
+              </div>
+              <span class="form-hint">${store.settings.use_jina ? "Simulated Jina Reader extraction enabled (Settings → Intake)." : "Simulated local readability extraction (offline-safe)."}</span>
+            </div>
+
+            <div class="form-group">
+              <label>Job Description *</label>
+              <textarea class="textarea-field" id="kit-jd" rows="6" placeholder="Paste the job description or click Fetch above…" ${ui.kit.selecting ? "disabled" : ""}>${escapeHtml(d.jd_text)}</textarea>
             </div>
           </div>
 
-          ${ui.run.status === "completed" && lastArt && lastApp ? `
-            <div class="alert-banner alert-success outcome-banner">
-              <div class="outcome-text">
-                <strong>Draft v${lastArt.version} ready for ${escapeHtml(lastApp.company)}!</strong> Rendered ${lastArt.pages} page${lastArt.pages === 1 ? "" : "s"} with ${lastArt.warnings.filter((w) => !w.dismissed).length} advisory warning${lastArt.warnings.filter((w) => !w.dismissed).length === 1 ? "" : "s"}.
-              </div>
-              <button class="btn btn-secondary btn-sm" type="button" id="gen-open-review-btn">Open Draft Review →</button>
+          <div class="kit-ai-bar">
+            <div class="kit-ai-bar-row">
+              <span class="kit-ai-badge">AI · ${escapeHtml(driver.shortLabel)}</span>
+              <input type="text" class="kit-ai-input" id="kit-details-ai-input" value="${escapeHtml(ui.kit.detailsAiInput)}" placeholder="Or describe the role / paste a rough note and watch the fields fill in…" ${ui.kit.detailsAiBusy || ui.kit.selecting ? "disabled" : ""} />
+              <button class="btn btn-secondary btn-sm" type="button" id="kit-details-ai-btn" ${ui.kit.detailsAiBusy || ui.kit.selecting ? "disabled" : ""}>${ui.kit.detailsAiBusy ? "Filling…" : "Fill Details"}</button>
             </div>
-          ` : ""}
-
-          ${ui.run.status === "cancelled" ? `
-            <div class="alert-banner alert-warning outcome-banner">
-              <div class="outcome-text">
-                <strong>Generation cancelled.</strong> No partial draft was saved to your vault.
-              </div>
+            <div class="kit-ai-chips">
+              <span class="kit-ai-chips-label">Try:</span>
+              ${chipsHtml}
             </div>
-          ` : ""}
+            ${ui.kit.detailsAiStatus ? `<div class="kit-ai-status">✓ ${escapeHtml(ui.kit.detailsAiStatus)}</div>` : ""}
+          </div>
+        </div>
 
-          <div class="card event-stream-card">
-            <h3 class="card-title">Agent Activity Log</h3>
-            <div class="console-log-container">${logsHtml}</div>
+        ${ui.kit.selecting ? `
+          <div class="kit-selection-progress">
+            <div class="kit-selection-progress-left">
+              <span class="thinking-dots"><span></span><span></span><span></span></span>
+              <span>${escapeHtml(ui.kit.selectingMsg)}</span>
+            </div>
+            <button class="btn btn-danger btn-xs" type="button" id="kit-cancel-select-btn">Cancel</button>
+          </div>
+        ` : ""}
+
+        <div class="kit-footer-actions">
+          <span class="form-hint">Your vault highlights stay verbatim (INV-2) — next you'll review and curate before rendering.</span>
+          <div class="kit-footer-right">
+            <button class="btn btn-primary" type="button" id="kit-continue-content-btn" ${ui.kit.selecting ? "disabled" : ""}>${ui.kit.selecting ? "Curating…" : "Continue to Content →"}</button>
           </div>
         </div>
       `;
 
-      const appSel = document.getElementById("gen-app-select");
-      if (appSel) appSel.addEventListener("change", (e) => { ui.selectedAppId = e.target.value; });
+      document.getElementById("kit-company").addEventListener("input", (e) => { ui.kit.details.company = e.target.value; });
+      document.getElementById("kit-role").addEventListener("input", (e) => { ui.kit.details.role = e.target.value; });
+      document.getElementById("kit-url").addEventListener("input", (e) => { ui.kit.details.source_url = e.target.value; });
+      document.getElementById("kit-jd").addEventListener("input", (e) => { ui.kit.details.jd_text = e.target.value; });
 
-      const tplSel = document.getElementById("gen-tpl-select");
-      if (tplSel) tplSel.addEventListener("change", (e) => { ui.selectedTemplateId = e.target.value; });
+      document.getElementById("kit-fetch-btn").addEventListener("click", () => {
+        if (ui.kit.fetchBusy) return;
+        let url = ui.kit.details.source_url.trim();
+        if (!url) {
+          url = "https://careers.tailscale.com/roles/staff-rust-engineer";
+          ui.kit.details.source_url = url;
+        }
+        ui.kit.fetchBusy = true;
+        renderCreateDetails();
+        setTimeout(() => {
+          ui.kit.fetchBusy = false;
+          let host = "Tailscale";
+          try {
+            const parsed = new URL(url.startsWith("http") ? url : "https://" + url);
+            const parts = parsed.hostname.replace(/^www\.|^careers\.|^jobs\./, "").split(".");
+            if (parts[0]) host = parts[0].charAt(0).toUpperCase() + parts[0].slice(1);
+          } catch (_) { /* ignore */ }
+          ui.kit.details.company = host;
+          ui.kit.details.role = "Staff Distributed Systems Engineer";
+          ui.kit.details.jd_text = `${host} is hiring a Staff Distributed Systems Engineer to lead reliability, local-first storage, and high-throughput Rust services.\n\nRequirements:\n• 6+ years building systems software in Rust, Go, or C++.\n• Deep familiarity with SQLite/WAL, Linux networking, and deterministic testing.\n• Track record mentoring engineers and shipping low-latency tooling.`;
+          showToast(`Extracted posting details from ${host}.`, "info", 2600);
+          renderCreateDetails();
+        }, 480);
+      });
 
-      const drvSel = document.getElementById("gen-driver-select");
-      if (drvSel) drvSel.addEventListener("change", (e) => setActiveDriver(e.target.value));
+      const aiInput = document.getElementById("kit-details-ai-input");
+      aiInput.addEventListener("input", (e) => { ui.kit.detailsAiInput = e.target.value; });
+      aiInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          applyDetailsFromAiNote(aiInput.value);
+        }
+      });
 
-      const startBtn = document.getElementById("gen-start-btn");
-      if (startBtn) startBtn.addEventListener("click", startSimulatedRun);
+      document.getElementById("kit-details-ai-btn").addEventListener("click", () => {
+        applyDetailsFromAiNote(aiInput.value || DETAILS_AI_PRESETS[0].label);
+      });
 
-      const cancelBtn = document.getElementById("gen-cancel-btn");
-      if (cancelBtn) cancelBtn.addEventListener("click", cancelSimulatedRun);
+      container.querySelectorAll("[data-details-preset]").forEach((chip) => {
+        chip.addEventListener("click", () => applyDetailsFromAiNote(chip.dataset.detailsPreset));
+      });
 
-      const openRevBtn = document.getElementById("gen-open-review-btn");
-      if (openRevBtn && lastApp && lastArt) {
-        openRevBtn.addEventListener("click", () => openCreateMode("review", lastApp.id, lastArt.id));
-      }
+      const cancelBtn = document.getElementById("kit-cancel-select-btn");
+      if (cancelBtn) cancelBtn.addEventListener("click", cancelKitSelection);
+
+      document.getElementById("kit-continue-content-btn").addEventListener("click", startContinueToContent);
     }
+
+    // -------------------------------------------------------------------------
+    // Step 2: Content Curation (Pre-render — BEFORE PDF rendering!)
+    // -------------------------------------------------------------------------
+
+    function applyContentAiTweak(rawPrompt) {
+      const prompt = rawPrompt.trim();
+      if (!prompt || ui.kit.contentAiBusy || !ui.kit.content) return;
+
+      ui.kit.contentAiInput = prompt;
+      ui.kit.contentAiBusy = true;
+      ui.kit.contentAiStatus = null;
+      renderCreateContent();
+
+      const driver = DRIVER_META[store.activeDriver];
+      const c = ui.kit.content;
+      const app = store.applications.find((a) => a.id === ui.kit.appId);
+      const company = (app && app.company) || ui.kit.details.company || "your team";
+      const role = (app && app.role) || ui.kit.details.role || "this role";
+      const lower = prompt.toLowerCase();
+
+      ui.kit.contentAiTimer = setTimeout(() => {
+        ui.kit.contentAiBusy = false;
+        ui.kit.contentAiTimer = null;
+        const changes = [];
+
+        if (lower.includes("rust")) {
+          c.summary = `Rust-focused staff systems engineer with deep production experience in WAL compaction, io_uring NVMe storage, and deterministic local-first engines — ready to drive core reliability for ${company}'s ${role} team.`;
+          // Move Rust highlights to the top of each entry & ensure Rust skills are selected
+          c.entries.forEach((ce) => {
+            const entry = store.profile.entries.find((e) => e.id === ce.entryId);
+            if (!entry) return;
+            ce.highlightOrder.sort((idA, idB) => {
+              const aRust = (entry.highlights.find((h) => h.id === idA)?.body || "").toLowerCase().includes("rust") ? 1 : 0;
+              const bRust = (entry.highlights.find((h) => h.id === idB)?.body || "").toLowerCase().includes("rust") ? 1 : 0;
+              return bRust - aRust;
+            });
+          });
+          store.profile.skills.forEach((sk) => {
+            if (/rust|tokio|sqlite|linux/i.test(sk.name) && !c.selectedSkillIds.includes(sk.id)) {
+              c.selectedSkillIds.push(sk.id);
+            }
+          });
+          changes.push("reordered Rust highlights to top, updated summary & Rust skills");
+        }
+
+        if (lower.includes("shorten") || lower.includes("brief") || lower.includes("concise")) {
+          c.email_body = `Hi ${company} team,\n\nI'm applying for ${role}. Most recently I re-architected a Rust WAL compaction pipeline (48 ms → 6.2 ms p99) and shipped deterministic SQLite sync to 14,000 desktop clients.\n\nAttached is a focused 1-page CV — would love to connect.\n\nBest,\n${store.profile.full_name}`;
+          changes.push("tightened outreach email to 3 concise lines");
+        }
+
+        if (lower.includes("leader") || lower.includes("mentor")) {
+          c.summary = `Technical lead and staff systems engineer who mentored 5 storage/CLI engineers while delivering sub-7 ms Rust WAL pipelines and zero-data-loss desktop sync — excited to bring architectural leadership to ${company}.`;
+          c.entries.forEach((ce) => {
+            const entry = store.profile.entries.find((e) => e.id === ce.entryId);
+            if (!entry) return;
+            const mentorHl = entry.highlights.find((h) => /mentor|lead|team/i.test(h.body));
+            if (mentorHl) {
+              if (!ce.includedHighlightIds.includes(mentorHl.id)) ce.includedHighlightIds.push(mentorHl.id);
+              ce.highlightOrder = [mentorHl.id, ...ce.highlightOrder.filter((id) => id !== mentorHl.id)];
+            }
+          });
+          changes.push("prioritized mentorship highlight and leadership framing in summary");
+        }
+
+        if (lower.includes("trim") || lower.includes("top 3") || lower.includes("fewer")) {
+          let kept = 0;
+          c.entries.forEach((ce) => {
+            if (!ce.included) return;
+            const nextIncluded = [];
+            ce.highlightOrder.forEach((hid) => {
+              if (kept < 3 && ce.includedHighlightIds.includes(hid)) {
+                nextIncluded.push(hid);
+                kept += 1;
+              }
+            });
+            ce.includedHighlightIds = nextIncluded;
+          });
+          changes.push("trimmed selection to top 3 verbatim highlights for crisp 1-page density");
+        }
+
+        if (changes.length === 0) {
+          c.summary = `Tailored for ${company} (${role}): ${c.summary.replace(/^Tailored for [^:]+:\s*/, "")}`;
+          changes.push(`adjusted summary framing for "${prompt}"`);
+        }
+
+        ui.kit.contentAiInput = "";
+        ui.kit.contentAiStatus = `Applied via ${driver.shortLabel}: ${changes.join("; ")}.`;
+        showToast("Updated Step 2 selection.", "success", 2400);
+        renderCreateContent();
+      }, 520);
+    }
+
+    function renderCreateContent() {
+      const container = document.getElementById("create-content-panel");
+      if (!container) return;
+
+      const app = ui.kit.appId ? store.applications.find((a) => a.id === ui.kit.appId) : null;
+      if (!ui.kit.content && app) {
+        app.kitContent = app.kitContent || buildInitialKitContent(app, getLatestArtifact(app));
+        ui.kit.content = app.kitContent;
+      }
+
+      if (!ui.kit.content) {
+        container.innerHTML = `
+          <div class="card">
+            <h3 class="card-title">Complete Step 1 First</h3>
+            <p class="card-subtitle">Enter the target company, role, and job description in Details so Quire can curate verbatim highlights for you.</p>
+            <button class="btn btn-primary btn-sm" type="button" id="content-back-details-empty">← Go to Details</button>
+          </div>
+        `;
+        document.getElementById("content-back-details-empty").addEventListener("click", () => setCreateMode("details"));
+        return;
+      }
+
+      syncKitContentWithProfile(ui.kit.content);
+      const c = ui.kit.content;
+      const stats = computeSelectedStats(c);
+      const driver = DRIVER_META[store.activeDriver];
+
+      const entriesHtml = c.entries.map((ce, entryIdx) => {
+        const entry = store.profile.entries.find((e) => e.id === ce.entryId);
+        if (!entry) return "";
+
+        const hlsHtml = ce.highlightOrder.map((hid, hlIdx) => {
+          const hl = entry.highlights.find((h) => h.id === hid);
+          if (!hl) return "";
+          const checked = ce.included && ce.includedHighlightIds.includes(hl.id);
+          return `
+            <div class="kit-hl-row ${checked ? "" : "excluded"}">
+              <input type="checkbox" class="kit-hl-check" data-kit-hl-toggle="${escapeHtml(hl.id)}" data-entry-id="${escapeHtml(entry.id)}" ${checked ? "checked" : ""} ${ce.included ? "" : "disabled"} />
+              <span class="kit-hl-text" data-kit-hl-label="${escapeHtml(hl.id)}" data-entry-id="${escapeHtml(entry.id)}">${escapeHtml(hl.body)}</span>
+              <div class="kit-hl-controls">
+                <button class="btn-icon" type="button" data-kit-hl-move="up" data-entry-id="${escapeHtml(entry.id)}" data-hl-id="${escapeHtml(hl.id)}" ${hlIdx === 0 ? "disabled" : ""} title="Move up">▲</button>
+                <button class="btn-icon" type="button" data-kit-hl-move="down" data-entry-id="${escapeHtml(entry.id)}" data-hl-id="${escapeHtml(hl.id)}" ${hlIdx === ce.highlightOrder.length - 1 ? "disabled" : ""} title="Move down">▼</button>
+              </div>
+            </div>
+          `;
+        }).join("");
+
+        return `
+          <div class="kit-entry-card ${ce.included ? "" : "excluded"}">
+            <div class="kit-entry-header">
+              <label class="kit-entry-check-label">
+                <input type="checkbox" data-kit-entry-toggle="${escapeHtml(entry.id)}" ${ce.included ? "checked" : ""} />
+                <span><strong>${escapeHtml(entry.title)}</strong> — ${escapeHtml(entry.org)}</span>
+              </label>
+              <div class="hl-controls">
+                <span class="kit-entry-dates">${escapeHtml(entry.start)} — ${escapeHtml(entry.end || "Present")}</span>
+                <button class="btn-icon" type="button" data-kit-entry-move="up" data-entry-id="${escapeHtml(entry.id)}" ${entryIdx === 0 ? "disabled" : ""} title="Move entry up">▲</button>
+                <button class="btn-icon" type="button" data-kit-entry-move="down" data-entry-id="${escapeHtml(entry.id)}" ${entryIdx === c.entries.length - 1 ? "disabled" : ""} title="Move entry down">▼</button>
+              </div>
+            </div>
+
+            <div class="kit-hl-list">
+              ${hlsHtml || `<p class="text-muted" style="font-size: 12.5px; padding: 6px 0;">No highlights on this entry yet.</p>`}
+            </div>
+
+            <div class="kit-add-hl-row">
+              <input type="text" class="input-field" data-kit-add-hl-input="${escapeHtml(entry.id)}" placeholder="+ Add highlight to Profile (saved verbatim, INV-2)…" />
+              <button class="btn btn-secondary btn-xs" type="button" data-kit-add-hl-btn="${escapeHtml(entry.id)}">+ Add to Profile</button>
+            </div>
+          </div>
+        `;
+      }).join("");
+
+      const skillsHtml = store.profile.skills.map((sk) => {
+        const selected = c.selectedSkillIds.includes(sk.id);
+        return `
+          <button class="kit-skill-toggle-chip ${selected ? "selected" : ""}" type="button" data-kit-skill-toggle="${escapeHtml(sk.id)}">
+            <span>${selected ? "✓" : "+"}</span>
+            <span>${escapeHtml(sk.name)}</span>
+            ${sk.category ? `<span class="kit-skill-cat">${escapeHtml(sk.category)}</span>` : ""}
+          </button>
+        `;
+      }).join("");
+
+      const aiChipsHtml = CONTENT_AI_CHIPS.map((txt) =>
+        `<button class="kit-ai-chip" type="button" data-content-ai-chip="${escapeHtml(txt)}" ${ui.kit.contentAiBusy ? "disabled" : ""}>${escapeHtml(txt)}</button>`
+      ).join("");
+
+      container.innerHTML = `
+        <div class="kit-content-stack">
+          <div class="card">
+            <div class="card-header-flex">
+              <div>
+                <h3 class="card-title">Tailored Summary</h3>
+                <p class="card-subtitle" style="margin-bottom: 0;">Edit directly — your changes appear immediately in Step 3's rendered CV.</p>
+              </div>
+              <span class="badge badge-kind">${c.summary.length} chars</span>
+            </div>
+            <textarea class="textarea-field" id="kit-summary-input" rows="3">${escapeHtml(c.summary)}</textarea>
+          </div>
+
+          <div class="card">
+            <div class="card-header-flex">
+              <div>
+                <h3 class="card-title">Selected Experience &amp; Verbatim Highlights</h3>
+                <p class="card-subtitle" style="margin-bottom: 0;">Toggle or reorder stored Profile highlights. Highlights are never reworded (INV-2).</p>
+              </div>
+              <span class="badge badge-kind">${stats.entryCount} ${stats.entryCount === 1 ? "entry" : "entries"} · ${stats.highlightCount} ${stats.highlightCount === 1 ? "highlight" : "highlights"}</span>
+            </div>
+            <div class="kit-entry-list">${entriesHtml}</div>
+          </div>
+
+          <div class="card">
+            <div class="card-header-flex">
+              <div>
+                <h3 class="card-title">Selected Skills</h3>
+                <p class="card-subtitle" style="margin-bottom: 0;">Click pills to toggle Profile skills included on this CV.</p>
+              </div>
+              <span class="badge badge-kind">${stats.skillCount} of ${store.profile.skills.length} selected</span>
+            </div>
+            <div class="kit-skills-toggle-grid">${skillsHtml}</div>
+          </div>
+
+          <div class="card">
+            <h3 class="card-title">Outreach Email Draft</h3>
+            <div class="form-group">
+              <label>Subject</label>
+              <input type="text" class="input-field" id="kit-email-subject" value="${escapeHtml(c.email_subject)}" />
+            </div>
+            <div class="form-group">
+              <label>Body</label>
+              <textarea class="textarea-field" id="kit-email-body" rows="6">${escapeHtml(c.email_body)}</textarea>
+            </div>
+          </div>
+
+          <div class="kit-ai-bar kit-ai-bar-standalone">
+            <div class="kit-ai-bar-row">
+              <span class="kit-ai-badge">AI · ${escapeHtml(driver.shortLabel)}</span>
+              <input type="text" class="kit-ai-input" id="kit-content-ai-input" value="${escapeHtml(ui.kit.contentAiInput)}" placeholder="Ask AI to adjust this selection (e.g. 'focus more on Rust, shorten email')…" ${ui.kit.contentAiBusy ? "disabled" : ""} />
+              <button class="btn btn-secondary btn-sm" type="button" id="kit-content-ai-btn" ${ui.kit.contentAiBusy ? "disabled" : ""}>${ui.kit.contentAiBusy ? "Applying…" : "Apply"}</button>
+            </div>
+            <div class="kit-ai-chips">
+              <span class="kit-ai-chips-label">Quick tweaks:</span>
+              ${aiChipsHtml}
+            </div>
+            ${ui.kit.contentAiStatus ? `<div class="kit-ai-status">✓ ${escapeHtml(ui.kit.contentAiStatus)}</div>` : ""}
+          </div>
+
+          <div class="kit-footer-actions">
+            <button class="btn btn-secondary" type="button" id="kit-back-details-btn">← Back to Details</button>
+            <div class="kit-footer-right">
+              <button class="btn btn-primary" type="button" id="kit-approve-preview-btn">Approve &amp; Preview →</button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      document.getElementById("kit-summary-input").addEventListener("input", (e) => {
+        c.summary = e.target.value;
+      });
+      document.getElementById("kit-email-subject").addEventListener("input", (e) => {
+        c.email_subject = e.target.value;
+      });
+      document.getElementById("kit-email-body").addEventListener("input", (e) => {
+        c.email_body = e.target.value;
+      });
+
+      container.querySelectorAll("[data-kit-entry-toggle]").forEach((cb) => {
+        cb.addEventListener("change", () => {
+          const ce = c.entries.find((item) => item.entryId === cb.dataset.kitEntryToggle);
+          if (ce) {
+            ce.included = cb.checked;
+            renderCreateContent();
+          }
+        });
+      });
+
+      container.querySelectorAll("[data-kit-entry-move]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const idx = c.entries.findIndex((item) => item.entryId === btn.dataset.entryId);
+          const dir = btn.dataset.kitEntryMove === "up" ? -1 : 1;
+          const next = idx + dir;
+          if (idx < 0 || next < 0 || next >= c.entries.length) return;
+          const [moved] = c.entries.splice(idx, 1);
+          c.entries.splice(next, 0, moved);
+          renderCreateContent();
+        });
+      });
+
+      function toggleHighlight(entryId, hlId) {
+        const ce = c.entries.find((item) => item.entryId === entryId);
+        if (!ce || !ce.included) return;
+        if (ce.includedHighlightIds.includes(hlId)) {
+          ce.includedHighlightIds = ce.includedHighlightIds.filter((id) => id !== hlId);
+        } else {
+          ce.includedHighlightIds.push(hlId);
+        }
+        renderCreateContent();
+      }
+
+      container.querySelectorAll("[data-kit-hl-toggle]").forEach((cb) => {
+        cb.addEventListener("change", () => toggleHighlight(cb.dataset.entryId, cb.dataset.kitHlToggle));
+      });
+      container.querySelectorAll("[data-kit-hl-label]").forEach((span) => {
+        span.addEventListener("click", () => toggleHighlight(span.dataset.entryId, span.dataset.kitHlLabel));
+      });
+
+      container.querySelectorAll("[data-kit-hl-move]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const ce = c.entries.find((item) => item.entryId === btn.dataset.entryId);
+          if (!ce) return;
+          const idx = ce.highlightOrder.indexOf(btn.dataset.hlId);
+          const dir = btn.dataset.kitHlMove === "up" ? -1 : 1;
+          const next = idx + dir;
+          if (idx < 0 || next < 0 || next >= ce.highlightOrder.length) return;
+          const [moved] = ce.highlightOrder.splice(idx, 1);
+          ce.highlightOrder.splice(next, 0, moved);
+          renderCreateContent();
+        });
+      });
+
+      container.querySelectorAll("[data-kit-add-hl-btn]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const eid = btn.dataset.kitAddHlBtn;
+          const inp = container.querySelector(`[data-kit-add-hl-input="${eid}"]`);
+          const body = inp ? inp.value.trim() : "";
+          if (!body) return;
+          const profileEntry = store.profile.entries.find((e) => e.id === eid);
+          const ce = c.entries.find((item) => item.entryId === eid);
+          if (profileEntry && ce) {
+            const newHl = { id: nextId("hl"), body };
+            profileEntry.highlights.push(newHl);
+            ce.included = true;
+            ce.highlightOrder.push(newHl.id);
+            ce.includedHighlightIds.push(newHl.id);
+            showToast(`Added verbatim highlight to Profile (${profileEntry.org}) and selected it.`, "success", 3200);
+            renderProfileEntries();
+            renderCreateContent();
+          }
+        });
+      });
+
+      container.querySelectorAll("[data-kit-skill-toggle]").forEach((chip) => {
+        chip.addEventListener("click", () => {
+          const sid = chip.dataset.kitSkillToggle;
+          if (c.selectedSkillIds.includes(sid)) {
+            c.selectedSkillIds = c.selectedSkillIds.filter((id) => id !== sid);
+          } else {
+            c.selectedSkillIds.push(sid);
+          }
+          renderCreateContent();
+        });
+      });
+
+      const contentAiInput = document.getElementById("kit-content-ai-input");
+      contentAiInput.addEventListener("input", (e) => { ui.kit.contentAiInput = e.target.value; });
+      contentAiInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          applyContentAiTweak(contentAiInput.value);
+        }
+      });
+
+      document.getElementById("kit-content-ai-btn").addEventListener("click", () => {
+        applyContentAiTweak(contentAiInput.value || CONTENT_AI_CHIPS[0]);
+      });
+
+      container.querySelectorAll("[data-content-ai-chip]").forEach((chip) => {
+        chip.addEventListener("click", () => applyContentAiTweak(chip.dataset.contentAiChip));
+      });
+
+      document.getElementById("kit-back-details-btn").addEventListener("click", () => {
+        setCreateMode("details");
+      });
+
+      document.getElementById("kit-approve-preview-btn").addEventListener("click", () => {
+        // Instant deterministic render — zero simulated AI wait!
+        ui.kit.maxReachedStep = 3;
+        ensureKitArtifact(true);
+        renderApplications();
+        setCreateMode("review");
+      });
+    }
+
+    // -------------------------------------------------------------------------
+    // Step 3: Review & Export (Instant Deterministic Preview)
+    // -------------------------------------------------------------------------
 
     function copyTextWithFeedback(text, buttonEl, noticeMsg) {
       if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
@@ -1666,7 +2472,7 @@ ${store.profile.full_name}`
       }, 1500);
     }
 
-    function renderMockCvSheet(tpl) {
+    function renderMockCvSheet(tpl, kitContent) {
       const p = store.profile;
       const metaParts = [];
       if (p.location) metaParts.push(p.location);
@@ -1674,24 +2480,56 @@ ${store.profile.full_name}`
       if (p.phone) metaParts.push(p.phone);
       p.links.slice(0, 2).forEach((l) => metaParts.push(l.url.replace(/^https?:\/\//, "")));
 
-      const activeEntries = p.entries.filter((e) => !e.archived);
-      const entriesHtml = activeEntries.length === 0
-        ? `<p style="font-family: var(--font-sans); font-size: 11.5px; color: #5c5952;">No active entries yet — add experience in the Profile tab.</p>`
-        : activeEntries.map((entry) => `
+      const isCompact = tpl && (tpl.page_target >= 2 || /compact/i.test(tpl.name));
+
+      let entriesHtml = "";
+      if (kitContent) {
+        const selectedBlocks = [];
+        kitContent.entries.forEach((ce) => {
+          if (!ce.included) return;
+          const entry = p.entries.find((e) => e.id === ce.entryId && !e.archived);
+          if (!entry) return;
+          const orderedHls = ce.highlightOrder
+            .filter((hid) => ce.includedHighlightIds.includes(hid))
+            .map((hid) => entry.highlights.find((h) => h.id === hid))
+            .filter(Boolean);
+
+          selectedBlocks.push(`
             <div class="mock-cv-role-line">
               <span>${escapeHtml(entry.title)} — ${escapeHtml(entry.org)}</span>
               <span class="mock-cv-dates">${escapeHtml(entry.start)} — ${escapeHtml(entry.end || "Present")}</span>
             </div>
-            ${entry.highlights.length > 0 ? `
+            ${orderedHls.length > 0 ? `
               <ul class="mock-cv-bullets">
-                ${entry.highlights.map((h) => `<li>${escapeHtml(h.body)}</li>`).join("")}
+                ${orderedHls.map((h) => `<li>${escapeHtml(h.body)}</li>`).join("")}
               </ul>
-            ` : ""}
-          `).join("");
+            ` : `<p style="font-family: var(--font-sans); font-size: 11px; color: #847f75; margin: 3px 0 6px;">No highlights checked for this role.</p>`}
+          `);
+        });
+        entriesHtml = selectedBlocks.length > 0
+          ? selectedBlocks.join("")
+          : `<p style="font-family: var(--font-sans); font-size: 11.5px; color: #5c5952;">No entries selected — toggle entries in Step 2 (Content).</p>`;
+      } else {
+        const activeEntries = p.entries.filter((e) => !e.archived);
+        entriesHtml = activeEntries.map((entry) => `
+          <div class="mock-cv-role-line">
+            <span>${escapeHtml(entry.title)} — ${escapeHtml(entry.org)}</span>
+            <span class="mock-cv-dates">${escapeHtml(entry.start)} — ${escapeHtml(entry.end || "Present")}</span>
+          </div>
+          ${entry.highlights.length > 0 ? `
+            <ul class="mock-cv-bullets">
+              ${entry.highlights.map((h) => `<li>${escapeHtml(h.body)}</li>`).join("")}
+            </ul>
+          ` : ""}
+        `).join("");
+      }
 
-      // Group skills by category
+      const skillsPool = kitContent
+        ? p.skills.filter((s) => kitContent.selectedSkillIds.includes(s.id))
+        : p.skills;
+
       const byCat = {};
-      p.skills.forEach((s) => {
+      skillsPool.forEach((s) => {
         const cat = s.category || "Core";
         if (!byCat[cat]) byCat[cat] = [];
         byCat[cat].push(s.name);
@@ -1701,10 +2539,17 @@ ${store.profile.full_name}`
         .join(" · ");
 
       return `
-        <div class="mock-cv-sheet">
+        <div class="mock-cv-sheet ${isCompact ? "tpl-compact" : ""}">
           <div class="mock-cv-name">${escapeHtml(p.full_name || "Unnamed Candidate")}</div>
           ${p.headline ? `<div class="mock-cv-headline">${escapeHtml(p.headline)}</div>` : ""}
           <div class="mock-cv-meta">${escapeHtml(metaParts.join(" · "))}</div>
+
+          ${kitContent && kitContent.summary ? `
+            <div class="mock-cv-section">
+              <div class="mock-cv-section-title">Summary</div>
+              <div class="mock-cv-summary">${escapeHtml(kitContent.summary)}</div>
+            </div>
+          ` : ""}
 
           <div class="mock-cv-section">
             <div class="mock-cv-section-title">Experience &amp; Projects</div>
@@ -1713,7 +2558,7 @@ ${store.profile.full_name}`
 
           <div class="mock-cv-section">
             <div class="mock-cv-section-title">Selected Skills</div>
-            <div class="mock-cv-skills">${skillsSummary || "Add skills in the Profile tab."}</div>
+            <div class="mock-cv-skills">${skillsSummary || "No skills selected — toggle skills in Step 2 (Content)."}</div>
           </div>
         </div>
       `;
@@ -1721,36 +2566,36 @@ ${store.profile.full_name}`
 
     function renderCreateReview() {
       const container = document.getElementById("create-review-panel");
-      const { app, artifact } = getSelectedArtifactContext();
+      if (!container) return;
 
+      const { app, artifact } = ensureKitArtifact();
       if (!app || !artifact) {
         container.innerHTML = `
           <div class="card">
-            <h3 class="card-title">No Draft Selected</h3>
-            <p class="card-subtitle">Generate a CV draft first to inspect the 2x page preview, warnings, and outreach email.</p>
-            <button class="btn btn-primary btn-sm" type="button" id="review-goto-gen-btn">Go to Generate →</button>
+            <h3 class="card-title">No Application Kit Ready to Preview</h3>
+            <p class="card-subtitle">Fill in Details and curate Content first, or choose an existing application from "Resume existing…" above.</p>
+            <button class="btn btn-primary btn-sm" type="button" id="review-goto-details-btn">Start in Details →</button>
           </div>
         `;
-        const btn = document.getElementById("review-goto-gen-btn");
-        if (btn) btn.addEventListener("click", () => setCreateMode("generate"));
+        document.getElementById("review-goto-details-btn").addEventListener("click", () => setCreateMode("details"));
         return;
       }
 
-      const tpl = getTemplateById(artifact.template_id);
+      syncKitContentWithProfile(ui.kit.content);
+      const tpl = getTemplateById(ui.kit.templateId || artifact.template_id);
       const isFinal = artifact.state === "final";
       const activeWarnings = artifact.warnings.filter((w) => !w.dismissed);
 
-      // Build selector of all artifacts across applications
-      const allArtifactOptions = [];
-      store.applications.forEach((a) => {
-        a.artifacts.forEach((ar) => {
-          allArtifactOptions.push(
-            `<option value="${escapeHtml(ar.id)}" ${ar.id === artifact.id ? "selected" : ""}>${escapeHtml(a.company)} — v${ar.version} (${escapeHtml(ar.state)})</option>`
-          );
-        });
-      });
+      const emailSubject = ui.kit.content ? ui.kit.content.email_subject : artifact.email_subject;
+      const emailBody = ui.kit.content ? ui.kit.content.email_body : artifact.email_body;
+      const emailTo = (ui.kit.content && ui.kit.content.email_to) || artifact.email_to || "";
+      const mailtoHref = `mailto:${encodeURIComponent(emailTo)}?subject=${encodeURIComponent(emailSubject || "")}&body=${encodeURIComponent(emailBody || "")}`;
 
-      const mailtoHref = `mailto:${encodeURIComponent(artifact.email_to || "")}?subject=${encodeURIComponent(artifact.email_subject || "")}&body=${encodeURIComponent(artifact.email_body || "")}`;
+      const tplPillsHtml = store.templates.map((t) => `
+        <button class="kit-template-pill ${tpl && t.id === tpl.id ? "active" : ""}" type="button" data-kit-tpl-switch="${escapeHtml(t.id)}">
+          ${escapeHtml(t.name)} (${t.page_target}p)
+        </button>
+      `).join("");
 
       const warningsHtml = artifact.warnings.length === 0
         ? `<p class="text-muted" style="font-size: 13px;">Zero warnings — layout and verbatim checks passed cleanly.</p>`
@@ -1772,30 +2617,20 @@ ${store.profile.full_name}`
       container.innerHTML = `
         <div class="draft-review-view">
           <div class="review-layout">
-            <div class="review-artifact-bar">
-              <div class="review-selector-group">
-                <label class="form-label" style="margin: 0;">Viewing Artifact:</label>
-                <select class="form-input" id="review-artifact-select" style="width: auto; min-width: 260px;">${allArtifactOptions.join("")}</select>
+            <div class="kit-review-topbar">
+              <div class="kit-template-switcher">
+                <span class="kit-template-label">Template:</span>
+                <div class="kit-template-pills" role="group" aria-label="Switch CV template">${tplPillsHtml}</div>
               </div>
-              <span class="badge badge-kind">Template: ${escapeHtml(tpl ? tpl.name : "classic-editorial")}</span>
-            </div>
-
-            <header class="review-header-bar">
-              <div class="artifact-meta-headline">
-                <h2>${escapeHtml(app.company)} — ${escapeHtml(app.role)}</h2>
-                <div class="badges-row">
-                  <span class="badge ${isFinal ? "final" : "draft"}">${isFinal ? "FINAL" : "DRAFT"} v${artifact.version}</span>
-                  <span class="meta-text">Created: ${escapeHtml(artifact.created_at)}</span>
-                  ${artifact.exported_filename ? `<span class="meta-text font-mono">Exported: ${escapeHtml(artifact.exported_filename)}</span>` : ""}
-                </div>
-              </div>
-              <div class="review-actions">
+              <div class="kit-review-status-group">
+                <span class="badge ${isFinal ? "final" : "draft"}">${isFinal ? "FINAL" : "DRAFT"} v${artifact.version}</span>
+                ${artifact.exported_filename ? `<span class="meta-text font-mono">${escapeHtml(artifact.exported_filename)}</span>` : ""}
                 ${isFinal
-                  ? `<button class="btn btn-secondary" type="button" id="review-reexport-btn">Export Copy</button>`
-                  : `<button class="btn btn-primary btn-finalise" type="button" id="open-finalise-btn">Finalise &amp; Export</button>`
+                  ? `<button class="btn btn-secondary btn-sm" type="button" id="review-reexport-btn">Export Copy</button>`
+                  : `<button class="btn btn-primary btn-sm btn-finalise" type="button" id="open-finalise-btn">Finalise &amp; Export</button>`
                 }
               </div>
-            </header>
+            </div>
 
             <div class="alert-banner alert-info" id="copy-banner" style="display: ${ui.copyBanner ? "block" : "none"};">
               <span id="copy-banner-text">${escapeHtml(ui.copyBanner || "")}</span>
@@ -1803,11 +2638,11 @@ ${store.profile.full_name}`
 
             <div class="review-columns">
               <section class="previews-column">
-                <h3 class="section-title">CV Preview (${artifact.pages} page${artifact.pages === 1 ? "" : "s"} · Live Profile Sync)</h3>
+                <h3 class="section-title">Instant Preview (${tpl ? tpl.page_target : artifact.pages} page${(tpl ? tpl.page_target : artifact.pages) === 1 ? "" : "s"} · ${escapeHtml(tpl ? tpl.name : "classic-editorial")})</h3>
                 <div class="preview-images-list">
                   <div class="page-preview-wrapper">
-                    <div class="page-number-tag">Page 1 of ${artifact.pages}</div>
-                    ${renderMockCvSheet(tpl)}
+                    <div class="page-number-tag">Page 1 of ${tpl ? tpl.page_target : artifact.pages}</div>
+                    ${renderMockCvSheet(tpl, ui.kit.content)}
                   </div>
                 </div>
               </section>
@@ -1831,7 +2666,7 @@ ${store.profile.full_name}`
                       <label>Subject</label>
                       <button class="copy-btn" type="button" id="copy-subject-btn">Copy Subject</button>
                     </div>
-                    <input type="text" class="input-field text-readonly" readonly value="${escapeHtml(artifact.email_subject)}" />
+                    <input type="text" class="input-field text-readonly" readonly value="${escapeHtml(emailSubject)}" />
                   </div>
 
                   <div class="form-group">
@@ -1839,27 +2674,46 @@ ${store.profile.full_name}`
                       <label>Body</label>
                       <button class="copy-btn" type="button" id="copy-body-btn">Copy Body</button>
                     </div>
-                    <textarea class="textarea-field text-readonly email-body-area" rows="8" readonly>${escapeHtml(artifact.email_body)}</textarea>
+                    <textarea class="textarea-field text-readonly email-body-area" rows="8" readonly>${escapeHtml(emailBody)}</textarea>
                   </div>
                 </div>
               </section>
+            </div>
+
+            <div class="kit-footer-actions">
+              <button class="btn btn-secondary" type="button" id="kit-back-content-btn">← Back to Content</button>
+              <div class="kit-footer-right">
+                ${isFinal
+                  ? `<button class="btn btn-secondary" type="button" id="kit-new-after-final-btn">+ Start New Kit</button>`
+                  : `<button class="btn btn-primary" type="button" id="kit-footer-finalise-btn">Finalise &amp; Export</button>`
+                }
+              </div>
             </div>
           </div>
         </div>
       `;
 
-      document.getElementById("review-artifact-select").addEventListener("change", (e) => {
-        ui.selectedArtifactId = e.target.value;
-        ui.copyBanner = null;
-        renderCreateReview();
+      container.querySelectorAll("[data-kit-tpl-switch]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const nextTplId = btn.dataset.kitTplSwitch;
+          ui.kit.templateId = nextTplId;
+          ui.selectedTemplateId = nextTplId;
+          const nextTpl = getTemplateById(nextTplId);
+          if (artifact.state !== "final" && nextTpl) {
+            artifact.template_id = nextTpl.id;
+            artifact.pages = nextTpl.page_target;
+            artifact.warnings = computeDeterministicWarnings(ui.kit.content, nextTpl, artifact.warnings);
+          }
+          renderCreateReview();
+        });
       });
 
       document.getElementById("copy-subject-btn").addEventListener("click", (e) => {
-        copyTextWithFeedback(artifact.email_subject, e.currentTarget, "Copied email subject to clipboard.");
+        copyTextWithFeedback(emailSubject, e.currentTarget, "Copied email subject to clipboard.");
       });
 
       document.getElementById("copy-body-btn").addEventListener("click", (e) => {
-        copyTextWithFeedback(artifact.email_body, e.currentTarget, `Copied email body to clipboard (${artifact.email_body.length} characters).`);
+        copyTextWithFeedback(emailBody, e.currentTarget, `Copied email body to clipboard (${emailBody.length} characters).`);
       });
 
       container.querySelectorAll("[data-toggle-warn]").forEach((btn) => {
@@ -1874,34 +2728,49 @@ ${store.profile.full_name}`
         });
       });
 
-      const finaliseBtn = document.getElementById("open-finalise-btn");
-      if (finaliseBtn) {
-        finaliseBtn.addEventListener("click", () => {
-          const filename = formatExportFilename(store.settings.export_filename, store.profile, app);
-          openModal({
-            title: `Finalise Draft v${artifact.version}?`,
-            confirmText: "Finalise & Export PDF",
-            bodyHtml: `
-              <p class="warning-lead">This action is permanent and marks the artifact immutable (INV-5).</p>
-              <p style="margin-top: 8px;">Quire will export <code>${escapeHtml(filename)}</code> to <code>${escapeHtml(store.settings.export_dir || "~/.local/share/quire/exports")}</code> and set <strong>${escapeHtml(app.company)}</strong> status to <code>drafted</code>.</p>
-            `,
-            onConfirm: () => {
-              artifact.state = "final";
-              artifact.exported_filename = filename;
-              app.status = "drafted";
-              showToast(`Exported ${filename}`, "success", 5200);
-              renderCreateReview();
-              renderApplications();
-            }
-          });
+      function openFinaliseModal() {
+        const filename = formatExportFilename(store.settings.export_filename, store.profile, app);
+        openModal({
+          title: `Finalise Draft v${artifact.version}?`,
+          confirmText: "Finalise & Export PDF",
+          bodyHtml: `
+            <p class="warning-lead">This action is permanent and marks the artifact immutable (INV-5).</p>
+            <p style="margin-top: 8px;">Quire will export <code>${escapeHtml(filename)}</code> to <code>${escapeHtml(store.settings.export_dir || "~/.local/share/quire/exports")}</code> and set <strong>${escapeHtml(app.company)}</strong> status to <code>drafted</code>.</p>
+          `,
+          onConfirm: () => {
+            artifact.state = "final";
+            artifact.exported_filename = filename;
+            app.status = "drafted";
+            showToast(`Exported ${filename}`, "success", 5200);
+            populateResumeSelect();
+            renderCreateReview();
+            renderApplications();
+          }
         });
       }
+
+      const finaliseBtn = document.getElementById("open-finalise-btn");
+      if (finaliseBtn) finaliseBtn.addEventListener("click", openFinaliseModal);
+      const footerFinaliseBtn = document.getElementById("kit-footer-finalise-btn");
+      if (footerFinaliseBtn) footerFinaliseBtn.addEventListener("click", openFinaliseModal);
 
       const reexportBtn = document.getElementById("review-reexport-btn");
       if (reexportBtn) {
         reexportBtn.addEventListener("click", () => {
           const filename = artifact.exported_filename || formatExportFilename(store.settings.export_filename, store.profile, app);
           showToast(`Exported copy: ${filename}`, "success", 4200);
+        });
+      }
+
+      document.getElementById("kit-back-content-btn").addEventListener("click", () => {
+        setCreateMode("content");
+      });
+
+      const newAfterFinalBtn = document.getElementById("kit-new-after-final-btn");
+      if (newAfterFinalBtn) {
+        newAfterFinalBtn.addEventListener("click", () => {
+          resetKitToFresh();
+          showToast("Started a fresh Application Kit.", "info", 2400);
         });
       }
     }
@@ -2037,12 +2906,15 @@ ${store.profile.full_name}`
         ui.templateNotice = { type: "success", text: `Saved template "${activeTpl.name}" (${pagesVal} page target).` };
         showToast(`Saved template "${activeTpl.name}"`, "success");
         renderCreateTemplates();
-        renderCreateGenerate();
+        renderCreateReview();
       });
     }
 
     function renderCreate() {
-      renderCreateGenerate();
+      populateResumeSelect();
+      renderKitStepper();
+      renderCreateDetails();
+      renderCreateContent();
       renderCreateReview();
       renderCreateTemplates();
     }
@@ -3021,7 +3893,7 @@ ${store.profile.full_name}`
             ui.selectedAppId = newApp.id;
             showToast(`Added application for ${newApp.company} — ${newApp.role}.`, "success");
             renderApplications();
-            renderCreateGenerate();
+            populateResumeSelect();
           }
         });
 
@@ -3106,12 +3978,12 @@ ${store.profile.full_name}`
           app.status = sel.value;
           sel.className = "status-select status-" + sel.value;
           showToast(`${app.company} status → ${app.status}`, "info", 2200);
-          renderCreateGenerate();
+          populateResumeSelect();
         });
       });
 
       container.querySelectorAll("[data-app-gen]").forEach((btn) => {
-        btn.addEventListener("click", () => openCreateMode("generate", btn.dataset.appGen));
+        btn.addEventListener("click", () => openCreateMode("content", btn.dataset.appGen));
       });
 
       container.querySelectorAll("[data-app-rev]").forEach((btn) => {
