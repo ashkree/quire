@@ -1,4 +1,5 @@
 pub mod applications;
+pub mod chat;
 pub mod history;
 pub mod log_rotator;
 pub mod review;
@@ -21,6 +22,7 @@ pub use log_rotator::{init_gui_logging, RotatingLogFile, RotatingLogWriter, FIVE
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Vault,
+    Chat,
     Applications,
     Run,
     DraftReview,
@@ -33,6 +35,7 @@ impl Tab {
     pub fn label(&self) -> &'static str {
         match self {
             Tab::Vault => "Profile",
+            Tab::Chat => "Chat",
             Tab::Applications => "Applications",
             Tab::Run => "Run",
             Tab::DraftReview => "Draft Review",
@@ -44,6 +47,7 @@ impl Tab {
     pub fn subtitle(&self) -> &'static str {
         match self {
             Tab::Vault => "Maintain your career profile, experience entries, verbatim highlights, skills, and tags, or auto-fill from an existing resume.",
+            Tab::Chat => "Talk naturally with your configured agent to update your career profile, log job applications, and draft CVs via MCP tools.",
             Tab::Applications => "Track job applications, fetch or paste job descriptions, and manage statuses.",
             Tab::Run => "Run Claude Code or Antigravity (agy) against your career profile to compose a tailored CV and email draft.",
             Tab::DraftReview => "Inspect 2x page previews, check validation warnings, copy outreach emails, and finalise.",
@@ -61,6 +65,7 @@ pub struct GuiContext {
     pub refresh_trigger: Signal<u64>,
     pub selected_app_id: Signal<Option<String>>,
     pub selected_artifact_id: Signal<Option<String>>,
+    pub chat_state: Signal<chat::ChatSessionState>,
 }
 
 /// Tracks SQLite `PRAGMA data_version` and detects commits from external processes (ARCH-2).
@@ -158,12 +163,14 @@ pub fn App() -> Element {
     let mut refresh_trigger = use_signal(|| 0u64);
     let selected_app_id = use_signal(|| None::<String>);
     let selected_artifact_id = use_signal(|| None::<String>);
+    let chat_state = use_signal(chat::ChatSessionState::new);
 
     let ctx = GuiContext {
         active_tab,
         refresh_trigger,
         selected_app_id,
         selected_artifact_id,
+        chat_state,
     };
     use_context_provider(|| ctx);
     use_context_provider(|| paths.clone());
@@ -217,6 +224,7 @@ pub fn App() -> Element {
                 nav { class: "nav-links",
                     for tab in [
                         Tab::Vault,
+                        Tab::Chat,
                         Tab::Applications,
                         Tab::Run,
                         Tab::DraftReview,
@@ -292,6 +300,9 @@ fn MainWorkspace(pool: PoolProp) -> Element {
             match current_tab {
                 Tab::Vault => rsx! {
                     vault::VaultScreen {}
+                },
+                Tab::Chat => rsx! {
+                    chat::ChatScreen {}
                 },
                 Tab::Applications => rsx! {
                     applications::ApplicationsScreen {}
@@ -1837,6 +1848,202 @@ select.form-input,
     display: flex;
     gap: 12px;
     padding-top: 4px;
+}
+
+/* Chat Screen */
+.chat-screen-view {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    height: calc(100vh - 148px);
+    min-height: 480px;
+}
+.chat-header-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 20px;
+    gap: 12px;
+    flex-shrink: 0;
+}
+.chat-header-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+.chat-header-left .card-title {
+    margin-bottom: 0;
+}
+.chat-mode-hint {
+    font-size: 12px;
+    color: var(--text-muted);
+}
+.chat-error-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-shrink: 0;
+}
+.chat-messages-pane {
+    flex: 1;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    padding: 20px;
+    min-height: 220px;
+}
+.chat-empty-state {
+    margin: auto;
+    max-width: 680px;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 16px 8px;
+}
+.chat-empty-state h3 {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+.chat-empty-state p {
+    font-size: 13px;
+    color: var(--text-secondary);
+    line-height: 1.5;
+}
+.chat-example-prompts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 10px;
+    margin-top: 8px;
+}
+.chat-example-chip {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    text-align: left;
+    padding: 12px 14px;
+    border-radius: var(--radius);
+    border: 1px solid var(--border-color);
+    background-color: var(--bg-tertiary);
+    color: var(--text-primary);
+    cursor: pointer;
+    font-family: inherit;
+    transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+.chat-example-chip:hover:not(:disabled) {
+    border-color: var(--accent);
+    background-color: var(--bg-elevated);
+}
+.chat-example-chip:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+.chat-example-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #93c5fd;
+}
+.chat-example-body {
+    font-size: 12px;
+    color: var(--text-secondary);
+    line-height: 1.4;
+}
+.chat-messages-list {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+.chat-bubble-row {
+    display: flex;
+    width: 100%;
+}
+.chat-bubble-row.user {
+    justify-content: flex-end;
+}
+.chat-bubble-row.assistant {
+    justify-content: flex-start;
+}
+.chat-bubble {
+    max-width: 78%;
+    border-radius: var(--radius-lg);
+    padding: 12px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    border: 1px solid var(--border-color);
+}
+.chat-bubble.user {
+    background-color: rgba(59, 130, 246, 0.16);
+    border-color: rgba(59, 130, 246, 0.35);
+}
+.chat-bubble.assistant {
+    background-color: var(--bg-tertiary);
+    border-color: var(--border-color);
+}
+.chat-bubble-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 11px;
+}
+.chat-bubble-role {
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+.chat-bubble.user .chat-bubble-role {
+    color: #93c5fd;
+}
+.chat-bubble-time {
+    color: var(--text-muted);
+}
+.chat-bubble-content {
+    font-size: 13.5px;
+    line-height: 1.55;
+    color: var(--text-primary);
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+.chat-thinking-bubble {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    color: var(--text-secondary);
+    font-size: 13px;
+}
+.chat-inline-spinner {
+    width: 16px;
+    height: 16px;
+    border-width: 2px;
+    flex-shrink: 0;
+}
+.chat-composer {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px 16px;
+    flex-shrink: 0;
+}
+.chat-composer-input {
+    width: 100%;
+    resize: vertical;
+    min-height: 68px;
+    font-family: inherit;
+    font-size: 13.5px;
+    line-height: 1.5;
+}
+.chat-composer-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+.chat-composer-buttons {
+    display: flex;
+    gap: 8px;
 }
 "#;
 

@@ -4,10 +4,10 @@ use std::path::PathBuf;
 
 use quire_core::{QuirePaths, Settings, SELECTION_SCHEMA_JSON};
 use tempfile::TempDir;
-use tokio::io::AsyncReadExt;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+use crate::process::{build_mcp_config, resolve_quire_bin, run_command_with_cancel_and_timeout};
 use crate::{AgentError, AgentRunner, RunEvent, RunOutcome, RunRequest, RunnerInfo};
 
 /// System prompt embedded from `assets/prompts/system.md`.
@@ -171,24 +171,10 @@ impl AgentRunner for ClaudeRunner {
         let temp_dir = TempDir::new().map_err(AgentError::Io)?;
 
         // Resolve absolute path to quire binary for inline MCP server config (AGENT-4)
-        let quire_bin = match &self.quire_bin_path {
-            Some(p) => p.clone(),
-            None => std::env::var("QUIRE_BINARY_PATH")
-                .map(PathBuf::from)
-                .unwrap_or_else(|_| {
-                    std::env::current_exe().unwrap_or_else(|_| PathBuf::from("quire"))
-                }),
-        };
+        let quire_bin = resolve_quire_bin(self.quire_bin_path.as_ref());
 
         // AGENT-3 & AGENT-4: Inline MCP config
-        let mcp_config = serde_json::json!({
-            "mcpServers": {
-                "quire": {
-                    "command": quire_bin.to_string_lossy(),
-                    "args": ["--mcp"]
-                }
-            }
-        });
+        let mcp_config = build_mcp_config(&quire_bin, &["--mcp"], None);
         let mcp_config_json = serde_json::to_string(&mcp_config)
             .map_err(|e| AgentError::Other(format!("Failed to serialize MCP config: {}", e)))?;
 
@@ -234,75 +220,17 @@ impl AgentRunner for ClaudeRunner {
             cmd.env(k, v);
         }
 
-        // AGENT-9: Spawn in a new process group on Unix so child tree can be killed cleanly
-        #[cfg(unix)]
-        cmd.process_group(0);
-
-        cmd.stdout(std::process::Stdio::piped());
-        cmd.stderr(std::process::Stdio::piped());
-
-        let mut child = cmd.spawn().map_err(AgentError::Io)?;
-
-        // Send started progress event
-        let _ = events.send(RunEvent::Started).await;
-
-        // Drain stdout and stderr in background tasks to prevent pipe buffer deadlocks
-        let stdout_pipe = child.stdout.take().expect("stdout piped");
-        let stderr_pipe = child.stderr.take().expect("stderr piped");
-
-        let stdout_handle = tokio::spawn(async move {
-            let mut buf = Vec::new();
-            let mut pipe = stdout_pipe;
-            let _ = pipe.read_to_end(&mut buf).await;
-            buf
-        });
-
-        let stderr_handle = tokio::spawn(async move {
-            let mut buf = Vec::new();
-            let mut pipe = stderr_pipe;
-            let _ = pipe.read_to_end(&mut buf).await;
-            buf
-        });
-
-        // Await with timeout (AGENT-9) and cancellation
-        let child_res = tokio::select! {
-            _ = cancel.cancelled() => {
-                #[cfg(unix)]
-                if let Some(pid) = child.id() {
-                    let _ = std::process::Command::new("kill").args(["-9", &format!("-{pid}")]).output();
-                }
-                let _ = child.kill().await;
-                let stderr_bytes = stderr_handle.await.unwrap_or_default();
-                let tail = tail_4kb(&String::from_utf8_lossy(&stderr_bytes));
-                return Err(AgentError::Cancelled { stderr_tail: Some(tail) });
-            }
-            _ = tokio::time::sleep(req.timeout) => {
-                #[cfg(unix)]
-                if let Some(pid) = child.id() {
-                    let _ = std::process::Command::new("kill").args(["-9", &format!("-{pid}")]).output();
-                }
-                let _ = child.kill().await;
-                let stderr_bytes = stderr_handle.await.unwrap_or_default();
-                let tail = tail_4kb(&String::from_utf8_lossy(&stderr_bytes));
-                return Err(AgentError::TimedOut {
-                    timeout_secs: req.timeout.as_secs(),
-                    stderr_tail: Some(tail),
-                });
-            }
-            status = child.wait() => status,
-        };
-
-        let status = child_res.map_err(AgentError::Io)?;
-        let stdout_bytes = stdout_handle.await.unwrap_or_default();
-        let stderr_bytes = stderr_handle.await.unwrap_or_default();
-        let stderr_str = String::from_utf8_lossy(&stderr_bytes).to_string();
-
-        if !status.success() {
-            return Err(AgentError::ProcessFailed {
-                exit_code: status.code(),
-                stderr: stderr_str,
-            });
-        }
+        let events_started = events.clone();
+        let output = run_command_with_cancel_and_timeout(
+            cmd,
+            req.timeout,
+            cancel,
+            Some(move || {
+                let _ = events_started.try_send(RunEvent::Started);
+            }),
+        )
+        .await?;
+        let stdout_bytes = output.stdout;
 
         // AGENT-8: Result handling: parse stdout as JSON
         let val: serde_json::Value = serde_json::from_slice(&stdout_bytes).map_err(|e| {

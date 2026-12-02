@@ -5,11 +5,11 @@ use std::path::PathBuf;
 
 use quire_core::{QuirePaths, Settings, SELECTION_SCHEMA_JSON};
 use tempfile::TempDir;
-use tokio::io::AsyncReadExt;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use crate::claude::{tail_4kb, SYSTEM_PROMPT};
+use crate::claude::SYSTEM_PROMPT;
+use crate::process::{resolve_quire_bin, run_command_with_cancel_and_timeout, stage_agy_workspace};
 use crate::{AgentError, AgentRunner, RunEvent, RunOutcome, RunRequest, RunnerInfo};
 
 /// Extract structured JSON output from an agent CLI JSON response envelope or direct schema payload.
@@ -189,43 +189,12 @@ impl AgyRunner {
         temp_dir: &std::path::Path,
         quire_bin: &std::path::Path,
     ) -> Result<(), AgentError> {
-        // 1. Write AGENTS.md with system prompt
-        std::fs::write(temp_dir.join("AGENTS.md"), SYSTEM_PROMPT).map_err(AgentError::Io)?;
-
-        // 2. Write .agents/plugins/quire/plugin.json and mcp_config.json
-        let plugin_dir = temp_dir.join(".agents").join("plugins").join("quire");
-        std::fs::create_dir_all(&plugin_dir).map_err(AgentError::Io)?;
-
-        std::fs::write(plugin_dir.join("plugin.json"), r#"{"name": "quire"}"#)
-            .map_err(AgentError::Io)?;
-
-        let mut env_map = serde_json::Map::new();
-        if let Ok(dir) = std::env::var("QUIRE_DATA_DIR") {
-            env_map.insert("QUIRE_DATA_DIR".to_string(), serde_json::Value::String(dir));
-        } else if let Some(ref paths) = self.paths {
-            env_map.insert(
-                "QUIRE_DATA_DIR".to_string(),
-                serde_json::Value::String(paths.data_dir.to_string_lossy().to_string()),
-            );
-        }
-
-        let mcp_config = serde_json::json!({
-            "mcpServers": {
-                "quire": {
-                    "command": quire_bin.to_string_lossy(),
-                    "args": ["--mcp"],
-                    "env": env_map,
-                }
-            }
-        });
-        let mcp_json = serde_json::to_string_pretty(&mcp_config)
-            .map_err(|e| AgentError::Other(format!("Failed to serialize MCP config: {e}")))?;
-
-        std::fs::write(plugin_dir.join("mcp_config.json"), &mcp_json).map_err(AgentError::Io)?;
-        std::fs::write(temp_dir.join(".agents").join("mcp_config.json"), &mcp_json)
-            .map_err(AgentError::Io)?;
-
-        Ok(())
+        let data_dir = if std::env::var("QUIRE_DATA_DIR").is_ok() {
+            None
+        } else {
+            self.paths.as_ref().map(|p| p.data_dir.as_path())
+        };
+        stage_agy_workspace(temp_dir, quire_bin, SYSTEM_PROMPT, &["--mcp"], data_dir)
     }
 }
 
@@ -275,14 +244,7 @@ impl AgentRunner for AgyRunner {
         // AGENT-2: Execute each run in a new, empty temporary directory, deleted afterwards
         let temp_dir = TempDir::new().map_err(AgentError::Io)?;
 
-        let quire_bin = match &self.quire_bin_path {
-            Some(p) => p.clone(),
-            None => std::env::var("QUIRE_BINARY_PATH")
-                .map(PathBuf::from)
-                .unwrap_or_else(|_| {
-                    std::env::current_exe().unwrap_or_else(|_| PathBuf::from("quire"))
-                }),
-        };
+        let quire_bin = resolve_quire_bin(self.quire_bin_path.as_ref());
 
         self.stage_workspace_customizations(temp_dir.path(), &quire_bin)?;
 
@@ -316,70 +278,17 @@ impl AgentRunner for AgyRunner {
             cmd.env(k, v);
         }
 
-        #[cfg(unix)]
-        cmd.process_group(0);
-
-        cmd.stdout(std::process::Stdio::piped());
-        cmd.stderr(std::process::Stdio::piped());
-
-        let mut child = cmd.spawn().map_err(AgentError::Io)?;
-        let _ = events.send(RunEvent::Started).await;
-
-        let stdout_pipe = child.stdout.take().expect("stdout piped");
-        let stderr_pipe = child.stderr.take().expect("stderr piped");
-
-        let stdout_handle = tokio::spawn(async move {
-            let mut buf = Vec::new();
-            let mut pipe = stdout_pipe;
-            let _ = pipe.read_to_end(&mut buf).await;
-            buf
-        });
-
-        let stderr_handle = tokio::spawn(async move {
-            let mut buf = Vec::new();
-            let mut pipe = stderr_pipe;
-            let _ = pipe.read_to_end(&mut buf).await;
-            buf
-        });
-
-        let child_res = tokio::select! {
-            _ = cancel.cancelled() => {
-                #[cfg(unix)]
-                if let Some(pid) = child.id() {
-                    let _ = std::process::Command::new("kill").args(["-9", &format!("-{pid}")]).output();
-                }
-                let _ = child.kill().await;
-                let stderr_bytes = stderr_handle.await.unwrap_or_default();
-                let tail = tail_4kb(&String::from_utf8_lossy(&stderr_bytes));
-                return Err(AgentError::Cancelled { stderr_tail: Some(tail) });
-            }
-            _ = tokio::time::sleep(req.timeout) => {
-                #[cfg(unix)]
-                if let Some(pid) = child.id() {
-                    let _ = std::process::Command::new("kill").args(["-9", &format!("-{pid}")]).output();
-                }
-                let _ = child.kill().await;
-                let stderr_bytes = stderr_handle.await.unwrap_or_default();
-                let tail = tail_4kb(&String::from_utf8_lossy(&stderr_bytes));
-                return Err(AgentError::TimedOut {
-                    timeout_secs: req.timeout.as_secs(),
-                    stderr_tail: Some(tail),
-                });
-            }
-            status = child.wait() => status,
-        };
-
-        let status = child_res.map_err(AgentError::Io)?;
-        let stdout_bytes = stdout_handle.await.unwrap_or_default();
-        let stderr_bytes = stderr_handle.await.unwrap_or_default();
-        let stderr_str = String::from_utf8_lossy(&stderr_bytes).to_string();
-
-        if !status.success() {
-            return Err(AgentError::ProcessFailed {
-                exit_code: status.code(),
-                stderr: stderr_str,
-            });
-        }
+        let events_started = events.clone();
+        let output = run_command_with_cancel_and_timeout(
+            cmd,
+            req.timeout,
+            cancel,
+            Some(move || {
+                let _ = events_started.try_send(RunEvent::Started);
+            }),
+        )
+        .await?;
+        let stdout_bytes = output.stdout;
 
         let stdout_text = String::from_utf8_lossy(&stdout_bytes);
         let cleaned_stdout = strip_markdown_json_fence(&stdout_text);

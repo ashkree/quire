@@ -126,6 +126,24 @@ fn main() {
             println!("{}", output);
             std::process::exit(0);
         }
+        "chat_reply" => {
+            let reply_text = std::env::var("FAKE_CLAUDE_CHAT_REPLY").unwrap_or_else(|_| {
+                "Updated your career profile.\n\nChanges made:\n- Added role at Acme Corp"
+                    .to_string()
+            });
+            let output = serde_json::json!({
+                "is_error": false,
+                "result": reply_text
+            });
+            println!("{}", output);
+            std::process::exit(0);
+        }
+        "chat_raw" => {
+            let reply_text = std::env::var("FAKE_CLAUDE_CHAT_REPLY")
+                .unwrap_or_else(|_| "Plain text assistant reply.".to_string());
+            println!("{}", reply_text);
+            std::process::exit(0);
+        }
         other => {
             eprintln!("Unknown FAKE_CLAUDE_MODE: {}", other);
             std::process::exit(2);

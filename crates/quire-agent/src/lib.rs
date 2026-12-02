@@ -39,11 +39,14 @@ pub enum RunEvent {
 
 pub mod agy;
 pub mod autofill;
+pub mod chat;
 pub mod claude;
 pub mod orchestration;
+mod process;
 
 pub use agy::*;
 pub use autofill::*;
+pub use chat::*;
 pub use claude::*;
 pub use orchestration::*;
 

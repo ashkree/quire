@@ -11,12 +11,11 @@ use quire_core::vault_toml::{
 };
 use quire_core::{QuirePaths, Settings};
 use tempfile::TempDir;
-use tokio::io::AsyncReadExt;
 use tokio_util::sync::CancellationToken;
 
 use crate::agy::{extract_structured_json, strip_markdown_json_fence};
-use crate::claude::tail_4kb;
-use crate::{AgentError, AgyRunner, ClaudeRunner};
+use crate::process::{resolve_configured_runner, run_command_with_cancel_and_timeout};
+use crate::AgentError;
 
 /// JSON Schema enforced on the agent when extracting a structured career profile from resume text.
 pub const VAULT_AUTOFILL_SCHEMA_JSON: &str = r#"{
@@ -421,68 +420,8 @@ format dates as YYYY-MM (or null for current/unknown), and categorize skills.\n\
         cmd.env(k, v);
     }
 
-    #[cfg(unix)]
-    cmd.process_group(0);
-
-    cmd.stdout(std::process::Stdio::piped());
-    cmd.stderr(std::process::Stdio::piped());
-
-    let mut child = cmd.spawn().map_err(AgentError::Io)?;
-    let stdout_pipe = child.stdout.take().expect("stdout piped");
-    let stderr_pipe = child.stderr.take().expect("stderr piped");
-
-    let stdout_handle = tokio::spawn(async move {
-        let mut buf = Vec::new();
-        let mut pipe = stdout_pipe;
-        let _ = pipe.read_to_end(&mut buf).await;
-        buf
-    });
-
-    let stderr_handle = tokio::spawn(async move {
-        let mut buf = Vec::new();
-        let mut pipe = stderr_pipe;
-        let _ = pipe.read_to_end(&mut buf).await;
-        buf
-    });
-
-    let child_res = tokio::select! {
-        _ = cancel.cancelled() => {
-            #[cfg(unix)]
-            if let Some(pid) = child.id() {
-                let _ = std::process::Command::new("kill").args(["-9", &format!("-{pid}")]).output();
-            }
-            let _ = child.kill().await;
-            let stderr_bytes = stderr_handle.await.unwrap_or_default();
-            let tail = tail_4kb(&String::from_utf8_lossy(&stderr_bytes));
-            return Err(AgentError::Cancelled { stderr_tail: Some(tail) });
-        }
-        _ = tokio::time::sleep(timeout) => {
-            #[cfg(unix)]
-            if let Some(pid) = child.id() {
-                let _ = std::process::Command::new("kill").args(["-9", &format!("-{pid}")]).output();
-            }
-            let _ = child.kill().await;
-            let stderr_bytes = stderr_handle.await.unwrap_or_default();
-            let tail = tail_4kb(&String::from_utf8_lossy(&stderr_bytes));
-            return Err(AgentError::TimedOut {
-                timeout_secs: timeout.as_secs(),
-                stderr_tail: Some(tail),
-            });
-        }
-        status = child.wait() => status,
-    };
-
-    let status = child_res.map_err(AgentError::Io)?;
-    let stdout_bytes = stdout_handle.await.unwrap_or_default();
-    let stderr_bytes = stderr_handle.await.unwrap_or_default();
-    let stderr_str = String::from_utf8_lossy(&stderr_bytes).to_string();
-
-    if !status.success() {
-        return Err(AgentError::ProcessFailed {
-            exit_code: status.code(),
-            stderr: stderr_str,
-        });
-    }
+    let output = run_command_with_cancel_and_timeout(cmd, timeout, cancel, None::<fn()>).await?;
+    let stdout_bytes = output.stdout;
 
     let stdout_text = String::from_utf8_lossy(&stdout_bytes);
     let cleaned_stdout = strip_markdown_json_fence(&stdout_text);
@@ -512,28 +451,7 @@ pub async fn autofill_profile_from_text(
     resume_text: &str,
     cancel: CancellationToken,
 ) -> Result<ImportSummary, AgentError> {
-    let runner_kind = runner_override
-        .unwrap_or(settings.agent.runner.as_str())
-        .trim()
-        .to_ascii_lowercase();
-
-    let (cli_path, runner_name) = if runner_kind == "agy" {
-        let mut r = AgyRunner::new()
-            .with_paths(paths.clone())
-            .with_settings(settings.clone());
-        if let Ok(p) = std::env::var("QUIRE_AGY_PATH") {
-            r = r.with_cli_path(p);
-        }
-        (r.resolve_cli_path()?, "agy")
-    } else {
-        let mut r = ClaudeRunner::new()
-            .with_paths(paths.clone())
-            .with_settings(settings.clone());
-        if let Ok(p) = std::env::var("QUIRE_CLAUDE_PATH") {
-            r = r.with_cli_path(p);
-        }
-        (r.resolve_cli_path()?, "claude")
-    };
+    let (cli_path, runner_name) = resolve_configured_runner(paths, settings, runner_override)?;
 
     let extracted = extract_vault_with_cli(
         &cli_path,
