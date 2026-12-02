@@ -1,0 +1,1294 @@
+<!DOCTYPE html>
+<html lang="en" data-paper="ivory" data-ink="fountain-blue" data-headings="serif">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Quire — Paper &amp; Notes UI Preview</title>
+  <link rel="stylesheet" href="../assets/styles/app.css" />
+  <style>
+    /* =====================================================================
+     * Preview-Only Theme Lab Overrides (NOT bundled into the Rust app)
+     * ===================================================================== */
+
+    /* Paper surface presets */
+    :root[data-paper="newsprint"] {
+      --bg-primary: #f3f1ec;
+      --bg-sidebar: #e9e6df;
+      --bg-secondary: #fbfaf7;
+      --bg-tertiary: #eeebe4;
+      --bg-elevated: #e3dfd6;
+      --bg-code: #eeebe4;
+      --bg-readonly: #f2f0ea;
+      --border-color: #d8d4ca;
+      --border-subtle: #e5e1d8;
+      --border-strong: #c2bdb1;
+      --text-primary: #1a1a18;
+      --text-secondary: #5c5a54;
+      --text-muted: #7f7c75;
+    }
+
+    :root[data-paper="drafting-white"] {
+      --bg-primary: #f8f9fa;
+      --bg-sidebar: #f0f2f4;
+      --bg-secondary: #ffffff;
+      --bg-tertiary: #f3f5f7;
+      --bg-elevated: #e8ecf0;
+      --bg-code: #f4f6f8;
+      --bg-readonly: #f6f8fa;
+      --border-color: #dfe3e8;
+      --border-subtle: #ebeef2;
+      --border-strong: #c6cdd5;
+      --text-primary: #181b1f;
+      --text-secondary: #586069;
+      --text-muted: #7b848f;
+    }
+
+    /* Fountain-pen ink presets */
+    :root[data-ink="forest-ink"] {
+      --accent: #275440;
+      --accent-hover: #1d4030;
+      --accent-text: #1f4736;
+      --accent-soft: rgba(39, 84, 64, 0.09);
+      --accent-border: rgba(39, 84, 64, 0.28);
+      --accent-focus: rgba(39, 84, 64, 0.18);
+    }
+
+    :root[data-ink="terracotta"] {
+      --accent: #9e472a;
+      --accent-hover: #7f371f;
+      --accent-text: #883b21;
+      --accent-soft: rgba(158, 71, 42, 0.09);
+      --accent-border: rgba(158, 71, 42, 0.3);
+      --accent-focus: rgba(158, 71, 42, 0.18);
+    }
+
+    /* Heading typography presets */
+    :root[data-headings="sans"] {
+      --font-heading: var(--font-sans);
+    }
+
+    /* Preview screen visibility */
+    .preview-screen {
+      display: none;
+    }
+    .preview-screen.active {
+      display: block;
+    }
+    .vault-subpanel {
+      display: none;
+    }
+    .vault-subpanel.active {
+      display: block;
+    }
+
+    /* Floating collapsible Theme Lab bar */
+    .theme-lab {
+      position: fixed;
+      right: 20px;
+      bottom: 18px;
+      z-index: 2000;
+      background-color: var(--bg-secondary);
+      border: 1px solid var(--border-strong);
+      border-radius: 10px;
+      box-shadow: 0 10px 30px rgba(30, 28, 25, 0.16);
+      font-size: 12px;
+      color: var(--text-primary);
+      max-width: calc(100vw - 40px);
+    }
+    .theme-lab-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 8px 12px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .theme-lab-title {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-weight: 600;
+      font-size: 12px;
+      color: var(--text-primary);
+    }
+    .theme-lab-swatch {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background-color: var(--accent);
+      border: 1px solid rgba(0, 0, 0, 0.15);
+    }
+    .theme-lab-toggle {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--text-muted);
+      background: transparent;
+      border: none;
+      cursor: pointer;
+    }
+    .theme-lab-body {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 14px;
+      padding: 10px 12px 12px;
+      border-top: 1px solid var(--border-color);
+    }
+    .theme-lab.collapsed .theme-lab-body {
+      display: none;
+    }
+    .theme-lab-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .theme-lab-label {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+    .theme-lab-pills {
+      display: inline-flex;
+      background-color: var(--bg-tertiary);
+      border: 1px solid var(--border-color);
+      border-radius: 6px;
+      padding: 2px;
+      gap: 2px;
+    }
+    .theme-lab-pill {
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 500;
+      padding: 4px 8px;
+      border-radius: 4px;
+      cursor: pointer;
+      transition: background-color 0.1s ease, color 0.1s ease;
+    }
+    .theme-lab-pill:hover {
+      color: var(--text-primary);
+    }
+    .theme-lab-pill.active {
+      background-color: var(--bg-secondary);
+      color: var(--accent-text);
+      font-weight: 600;
+      box-shadow: 0 1px 2px rgba(30, 28, 25, 0.08);
+    }
+
+    /* Mock CV Sheet inside Draft Review */
+    .mock-cv-sheet {
+      background: #ffffff;
+      color: #1c1917;
+      padding: 32px 34px;
+      border-radius: 3px;
+      box-shadow: var(--shadow-sheet);
+      font-family: var(--font-serif);
+      line-height: 1.45;
+    }
+    .mock-cv-name {
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      color: #111111;
+    }
+    .mock-cv-meta {
+      font-family: var(--font-sans);
+      font-size: 11px;
+      color: #57534e;
+      margin-top: 3px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid #d6d3d1;
+    }
+    .mock-cv-section {
+      margin-top: 14px;
+    }
+    .mock-cv-section-title {
+      font-family: var(--font-sans);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: #2b4c7e;
+      margin-bottom: 6px;
+    }
+    .mock-cv-role-line {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12.5px;
+      font-weight: 700;
+      margin-top: 6px;
+    }
+    .mock-cv-dates {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 500;
+      color: #57534e;
+    }
+    .mock-cv-bullets {
+      margin: 4px 0 8px 16px;
+      font-family: var(--font-sans);
+      font-size: 11.5px;
+      color: #292524;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Binder Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-logo">Q</div>
+        <div class="brand-text">
+          <h1>Quire</h1>
+          <span class="brand-tag">Career Profile v0.1.0</span>
+        </div>
+      </div>
+
+      <div class="nav-section-label">WORKSPACE</div>
+      <nav class="nav-links" id="nav-links">
+        <button class="nav-item" data-tab="vault"><span class="nav-item-label">Profile</span></button>
+        <button class="nav-item" data-tab="chat"><span class="nav-item-label">Chat</span></button>
+        <button class="nav-item active" data-tab="applications"><span class="nav-item-label">Applications</span></button>
+        <button class="nav-item" data-tab="run"><span class="nav-item-label">Run</span></button>
+        <button class="nav-item" data-tab="review"><span class="nav-item-label">Draft Review</span></button>
+        <button class="nav-item" data-tab="history"><span class="nav-item-label">History</span></button>
+        <button class="nav-item" data-tab="templates"><span class="nav-item-label">Templates</span></button>
+        <button class="nav-item" data-tab="settings"><span class="nav-item-label">Settings</span></button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="sync-indicator">
+          <span class="dot"></span>
+          <span>SQLite live sync (1s)</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="main-content">
+      <header class="content-header">
+        <div class="content-header-titles">
+          <h2 id="header-title">Applications</h2>
+          <p class="content-header-subtitle" id="header-subtitle">Track job applications, fetch or paste job descriptions, and manage statuses.</p>
+        </div>
+      </header>
+
+      <div class="screen-container">
+        <!-- ===================== PROFILE (VAULT) SCREEN ===================== -->
+        <section class="preview-screen" data-screen="vault">
+          <div class="vault-screen-view">
+            <div class="vault-subnav-bar" id="vault-subnav">
+              <button class="subnav-btn active" data-subtab="profile">Basic Info &amp; Links</button>
+              <button class="subnav-btn" data-subtab="entries">Entries &amp; Highlights</button>
+              <button class="subnav-btn" data-subtab="skills">Skills</button>
+              <button class="subnav-btn" data-subtab="tags">Tags</button>
+            </div>
+
+            <!-- Basic Info & Links -->
+            <div class="vault-subpanel active" data-subpanel="profile">
+              <div class="profile-editor-layout">
+                <div class="card">
+                  <h3 class="card-title">Personal Information</h3>
+                  <p class="card-subtitle">Stored locally in your SQLite career vault and injected into Typst templates at render time.</p>
+                  <div class="form-row-2col">
+                    <div class="form-group">
+                      <label>Full Name *</label>
+                      <input type="text" class="input-field" value="Clara Vance" />
+                    </div>
+                    <div class="form-group">
+                      <label>Email *</label>
+                      <input type="email" class="input-field" value="clara.vance@fastmail.com" />
+                    </div>
+                  </div>
+                  <div class="form-row-2col">
+                    <div class="form-group">
+                      <label>Phone</label>
+                      <input type="text" class="input-field" value="+44 7700 900412" />
+                    </div>
+                    <div class="form-group">
+                      <label>Location</label>
+                      <input type="text" class="input-field" value="Edinburgh, UK (Remote / Hybrid)" />
+                    </div>
+                  </div>
+                  <div class="form-group">
+                    <label>Headline</label>
+                    <input type="text" class="input-field" value="Staff Systems Engineer — Rust, Distributed Storage &amp; Developer Tooling" />
+                  </div>
+                  <button class="btn btn-primary btn-sm">Save Profile</button>
+                </div>
+
+                <div class="card">
+                  <h3 class="card-title">Profile Links (3)</h3>
+                  <div class="links-list">
+                    <div class="link-row">
+                      <div class="link-info">
+                        <span class="font-semibold">GitHub</span>
+                        <span class="link-url">https://github.com/claravance</span>
+                      </div>
+                      <button class="btn btn-danger btn-xs">Remove</button>
+                    </div>
+                    <div class="link-row">
+                      <div class="link-info">
+                        <span class="font-semibold">Writing &amp; Notes</span>
+                        <span class="link-url">https://claravance.dev/notes</span>
+                      </div>
+                      <button class="btn btn-danger btn-xs">Remove</button>
+                    </div>
+                    <div class="link-row">
+                      <div class="link-info">
+                        <span class="font-semibold">LinkedIn</span>
+                        <span class="link-url">https://linkedin.com/in/clara-vance</span>
+                      </div>
+                      <button class="btn btn-danger btn-xs">Remove</button>
+                    </div>
+                  </div>
+                  <div class="add-link-form">
+                    <div class="subheading">Add New Link</div>
+                    <div class="form-row-2col">
+                      <div class="form-group">
+                        <label>Label</label>
+                        <input type="text" class="input-field" placeholder="e.g. Portfolio" />
+                      </div>
+                      <div class="form-group">
+                        <label>URL</label>
+                        <input type="text" class="input-field" placeholder="https://..." />
+                      </div>
+                    </div>
+                    <button class="btn btn-secondary btn-sm">+ Add Link</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Entries & Highlights -->
+            <div class="vault-subpanel" data-subpanel="entries">
+              <div class="entries-editor-view">
+                <div class="entries-header-row">
+                  <div>
+                    <h3 class="screen-title">Experience, Projects &amp; Education (2)</h3>
+                    <p class="screen-subtitle">Highlights are rendered verbatim on every tailored CV (INV-2).</p>
+                  </div>
+                  <button class="btn btn-primary btn-sm">+ Add Entry</button>
+                </div>
+
+                <div class="entries-stack">
+                  <div class="card entry-item-card">
+                    <div class="entry-card-header">
+                      <div class="entry-title-row">
+                        <span class="badge badge-kind">work</span>
+                        <span class="entry-title">Staff Systems Engineer</span>
+                        <span class="entry-org">@ Northbridge Telemetry</span>
+                      </div>
+                      <div class="entry-actions-row">
+                        <button class="btn btn-secondary btn-xs">Edit</button>
+                        <button class="btn btn-danger btn-xs">Archive</button>
+                      </div>
+                    </div>
+                    <div class="entry-meta-row">
+                      <span>2022-04 — Present</span>
+                      <span class="meta-dot">•</span>
+                      <span>Edinburgh / Remote</span>
+                    </div>
+                    <p class="entry-desc">Technical lead for the embedded ingestion engine and local-first query layer serving 420+ enterprise deployments.</p>
+                    <div class="highlights-subcontainer">
+                      <div class="highlights-title">Verbatim Highlights (3)</div>
+                      <div class="highlight-item-row">
+                        <span class="bullet-marker">•</span>
+                        <span class="hl-body">Re-architected the WAL compaction pipeline in Rust, cutting p99 write latency from 48 ms to 6.2 ms under 120k events/sec load.</span>
+                        <div class="hl-controls">
+                          <button class="btn-icon" disabled title="Move up">▲</button>
+                          <button class="btn-icon" title="Move down">▼</button>
+                          <button class="btn btn-danger btn-xs">×</button>
+                        </div>
+                      </div>
+                      <div class="highlight-item-row">
+                        <span class="bullet-marker">•</span>
+                        <span class="hl-body">Designed a deterministic SQLite snapshot sync protocol used across 14,000 desktop clients with zero data-loss incidents over 24 months.</span>
+                        <div class="hl-controls">
+                          <button class="btn-icon" title="Move up">▲</button>
+                          <button class="btn-icon" title="Move down">▼</button>
+                          <button class="btn btn-danger btn-xs">×</button>
+                        </div>
+                      </div>
+                      <div class="highlight-item-row">
+                        <span class="bullet-marker">•</span>
+                        <span class="hl-body">Mentored 5 engineers across storage and CLI teams; instituted property-based testing that caught 19 edge-case crash bugs prior to GA.</span>
+                        <div class="hl-controls">
+                          <button class="btn-icon" title="Move up">▲</button>
+                          <button class="btn-icon" disabled title="Move down">▼</button>
+                          <button class="btn btn-danger btn-xs">×</button>
+                        </div>
+                      </div>
+                      <div class="add-hl-inline-form">
+                        <input type="text" class="input-field hl-input" placeholder="Add a new verbatim achievement bullet..." />
+                        <button class="btn btn-secondary btn-sm">+ Add Highlight</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Skills -->
+            <div class="vault-subpanel" data-subpanel="skills">
+              <div class="skills-editor-view">
+                <div class="card">
+                  <h3 class="card-title">Skills (8)</h3>
+                  <div class="form-row-2col">
+                    <div class="form-group">
+                      <label>Skill Name *</label>
+                      <input type="text" class="input-field" placeholder="e.g. Rust, Distributed Systems" />
+                    </div>
+                    <div class="form-group">
+                      <label>Category (optional)</label>
+                      <input type="text" class="input-field" placeholder="e.g. Languages, Infrastructure" />
+                    </div>
+                  </div>
+                  <button class="btn btn-primary btn-sm">+ Add Skill</button>
+                  <div class="skills-chips-container">
+                    <span class="skill-chip"><span class="skill-name">Rust</span><span class="skill-cat">Languages</span><button class="chip-delete-btn">×</button></span>
+                    <span class="skill-chip"><span class="skill-name">SQLite &amp; WAL Internals</span><span class="skill-cat">Storage</span><button class="chip-delete-btn">×</button></span>
+                    <span class="skill-chip"><span class="skill-name">Typst</span><span class="skill-cat">Tooling</span><button class="chip-delete-btn">×</button></span>
+                    <span class="skill-chip"><span class="skill-name">Tokio / Async I/O</span><span class="skill-cat">Systems</span><button class="chip-delete-btn">×</button></span>
+                    <span class="skill-chip"><span class="skill-name">PostgreSQL</span><span class="skill-cat">Storage</span><button class="chip-delete-btn">×</button></span>
+                    <span class="skill-chip"><span class="skill-name">Linux Performance</span><span class="skill-cat">Systems</span><button class="chip-delete-btn">×</button></span>
+                    <span class="skill-chip"><span class="skill-name">TypeScript</span><span class="skill-cat">Languages</span><button class="chip-delete-btn">×</button></span>
+                    <span class="skill-chip"><span class="skill-name">CI / Release Engineering</span><span class="skill-cat">Infra</span><button class="chip-delete-btn">×</button></span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Tags -->
+            <div class="vault-subpanel" data-subpanel="tags">
+              <div class="tags-editor-view">
+                <div class="card">
+                  <h3 class="card-title">Tags (5)</h3>
+                  <p class="card-subtitle">Attach tags to entries and highlights so the agent can retrieve relevant achievements per role.</p>
+                  <div class="tags-chips-container" style="margin-top: 4px;">
+                    <span class="tag-chip"><span class="tag-label">Systems Programming</span><span class="tag-slug font-mono font-xs text-muted">systems</span><button class="chip-delete-btn">×</button></span>
+                    <span class="tag-chip"><span class="tag-label">Local-First</span><span class="tag-slug font-mono font-xs text-muted">local-first</span><button class="chip-delete-btn">×</button></span>
+                    <span class="tag-chip"><span class="tag-label">Leadership</span><span class="tag-slug font-mono font-xs text-muted">leadership</span><button class="chip-delete-btn">×</button></span>
+                    <span class="tag-chip"><span class="tag-label">Developer Tools</span><span class="tag-slug font-mono font-xs text-muted">devtools</span><button class="chip-delete-btn">×</button></span>
+                    <span class="tag-chip"><span class="tag-label">Observability</span><span class="tag-slug font-mono font-xs text-muted">observability</span><button class="chip-delete-btn">×</button></span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===================== APPLICATIONS SCREEN ===================== -->
+        <section class="preview-screen active" data-screen="applications">
+          <div class="applications-screen-view">
+            <div class="apps-header-row">
+              <div>
+                <h3 class="screen-title">Applications (5)</h3>
+                <p class="screen-subtitle">Manage job applications, update statuses, and create tailored drafts.</p>
+              </div>
+              <button class="btn btn-primary" id="open-add-app-btn">+ Add Application</button>
+            </div>
+
+            <div class="table-container">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Company</th>
+                    <th>Role</th>
+                    <th>Status</th>
+                    <th>Latest Artifact</th>
+                    <th>Created</th>
+                    <th class="text-right">Quick Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td class="font-semibold">Oxide Computer</td>
+                    <td>
+                      <div class="role-cell">
+                        <span>Staff Systems Software Engineer</span>
+                        <a href="#preview" class="source-url-link" onclick="return false;">Link ↗</a>
+                      </div>
+                    </td>
+                    <td>
+                      <select class="status-select status-drafted" onchange="updateStatusClass(this)">
+                        <option value="new">new</option>
+                        <option value="drafted" selected>drafted</option>
+                        <option value="sent">sent</option>
+                        <option value="interview">interview</option>
+                        <option value="offer">offer</option>
+                        <option value="rejected">rejected</option>
+                        <option value="withdrawn">withdrawn</option>
+                      </select>
+                    </td>
+                    <td><span class="badge draft">draft</span></td>
+                    <td class="text-muted font-mono font-xs">2026-11-29</td>
+                    <td class="text-right action-buttons-cell">
+                      <button class="btn btn-secondary btn-xs" onclick="switchTab('run')">Run</button>
+                      <button class="btn btn-secondary btn-xs" onclick="switchTab('review')">Review</button>
+                      <button class="btn btn-secondary btn-xs" onclick="switchTab('history')">History</button>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td class="font-semibold">Zed Industries</td>
+                    <td>
+                      <div class="role-cell">
+                        <span>Senior Rust Engineer — Collaboration</span>
+                        <a href="#preview" class="source-url-link" onclick="return false;">Link ↗</a>
+                      </div>
+                    </td>
+                    <td>
+                      <select class="status-select status-interview" onchange="updateStatusClass(this)">
+                        <option value="new">new</option>
+                        <option value="drafted">drafted</option>
+                        <option value="sent">sent</option>
+                        <option value="interview" selected>interview</option>
+                        <option value="offer">offer</option>
+                        <option value="rejected">rejected</option>
+                        <option value="withdrawn">withdrawn</option>
+                      </select>
+                    </td>
+                    <td><span class="badge final">final</span></td>
+                    <td class="text-muted font-mono font-xs">2026-11-21</td>
+                    <td class="text-right action-buttons-cell">
+                      <button class="btn btn-secondary btn-xs" onclick="switchTab('run')">Run</button>
+                      <button class="btn btn-secondary btn-xs" onclick="switchTab('review')">Review</button>
+                      <button class="btn btn-secondary btn-xs" onclick="switchTab('history')">History</button>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td class="font-semibold">Turso</td>
+                    <td>
+                      <div class="role-cell">
+                        <span>Principal Storage Engineer</span>
+                        <a href="#preview" class="source-url-link" onclick="return false;">Link ↗</a>
+                      </div>
+                    </td>
+                    <td>
+                      <select class="status-select status-sent" onchange="updateStatusClass(this)">
+                        <option value="new">new</option>
+                        <option value="drafted">drafted</option>
+                        <option value="sent" selected>sent</option>
+                        <option value="interview">interview</option>
+                        <option value="offer">offer</option>
+                        <option value="rejected">rejected</option>
+                        <option value="withdrawn">withdrawn</option>
+                      </select>
+                    </td>
+                    <td><span class="badge final">final</span></td>
+                    <td class="text-muted font-mono font-xs">2026-11-18</td>
+                    <td class="text-right action-buttons-cell">
+                      <button class="btn btn-secondary btn-xs" onclick="switchTab('run')">Run</button>
+                      <button class="btn btn-secondary btn-xs" onclick="switchTab('review')">Review</button>
+                      <button class="btn btn-secondary btn-xs" onclick="switchTab('history')">History</button>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td class="font-semibold">Linear</td>
+                    <td>
+                      <div class="role-cell">
+                        <span>Sync Engine Engineer</span>
+                      </div>
+                    </td>
+                    <td>
+                      <select class="status-select status-new" onchange="updateStatusClass(this)">
+                        <option value="new" selected>new</option>
+                        <option value="drafted">drafted</option>
+                        <option value="sent">sent</option>
+                        <option value="interview">interview</option>
+                        <option value="offer">offer</option>
+                        <option value="rejected">rejected</option>
+                        <option value="withdrawn">withdrawn</option>
+                      </select>
+                    </td>
+                    <td><span class="badge-none">none</span></td>
+                    <td class="text-muted font-mono font-xs">2026-12-01</td>
+                    <td class="text-right action-buttons-cell">
+                      <button class="btn btn-secondary btn-xs" onclick="switchTab('run')">Run</button>
+                      <button class="btn btn-secondary btn-xs" disabled>Review</button>
+                      <button class="btn btn-secondary btn-xs" onclick="switchTab('history')">History</button>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td class="font-semibold">Fly.io</td>
+                    <td>
+                      <div class="role-cell">
+                        <span>Distributed Systems Engineer</span>
+                      </div>
+                    </td>
+                    <td>
+                      <select class="status-select status-offer" onchange="updateStatusClass(this)">
+                        <option value="new">new</option>
+                        <option value="drafted">drafted</option>
+                        <option value="sent">sent</option>
+                        <option value="interview">interview</option>
+                        <option value="offer" selected>offer</option>
+                        <option value="rejected">rejected</option>
+                        <option value="withdrawn">withdrawn</option>
+                      </select>
+                    </td>
+                    <td><span class="badge final">final</span></td>
+                    <td class="text-muted font-mono font-xs">2026-11-08</td>
+                    <td class="text-right action-buttons-cell">
+                      <button class="btn btn-secondary btn-xs" onclick="switchTab('run')">Run</button>
+                      <button class="btn btn-secondary btn-xs" onclick="switchTab('review')">Review</button>
+                      <button class="btn btn-secondary btn-xs" onclick="switchTab('history')">History</button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===================== CHAT SCREEN ===================== -->
+        <section class="preview-screen" data-screen="chat">
+          <div class="chat-screen-view">
+            <div class="card chat-header-bar">
+              <div class="chat-header-left">
+                <h3 class="card-title">Chat</h3>
+                <span class="badge badge-kind">Claude Code</span>
+                <span class="chat-mode-hint">MCP profile &amp; tracker writes enabled</span>
+              </div>
+              <div class="chat-header-actions">
+                <button class="btn btn-secondary btn-sm" id="reset-chat-btn">New Chat</button>
+              </div>
+            </div>
+
+            <div class="card chat-messages-pane">
+              <div class="chat-messages-list" id="chat-messages-list">
+                <div class="chat-bubble-row user">
+                  <div class="chat-bubble user">
+                    <div class="chat-bubble-meta">
+                      <span class="chat-bubble-role">You</span>
+                      <span class="chat-bubble-time">17:42</span>
+                    </div>
+                    <div class="chat-bubble-content">Log a new application for Oxide Computer (Staff Systems Software Engineer) and draft a 1-page CV emphasizing our Rust WAL compaction and local-first storage work.</div>
+                  </div>
+                </div>
+
+                <div class="chat-bubble-row assistant">
+                  <div class="chat-bubble assistant">
+                    <div class="chat-bubble-meta">
+                      <span class="chat-bubble-role">Quire Assistant</span>
+                      <span class="chat-bubble-time">17:43</span>
+                    </div>
+                    <div class="chat-bubble-content">Done — I created the application for Oxide Computer and saved Draft v2 via Quire's MCP tools:
+
+• Selected 2 work entries and 6 verbatim highlights tagged `systems` and `local-first`.
+• Compiled with `classic-editorial` (1 page, 0 errors, 1 advisory warning on highlight density).
+• Drafted a concise outreach email referencing your WAL compaction benchmark.
+
+Open Draft Review to inspect the 2x page preview and finalise when ready.</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="card chat-composer">
+              <textarea class="input-field chat-composer-input" id="chat-input" rows="3" placeholder="Tell Quire about a role, project, skill, job application, or ask for a CV draft..."></textarea>
+              <div class="chat-composer-actions">
+                <span class="form-hint">Session-scoped history. Click New Chat to start fresh.</span>
+                <div class="chat-composer-buttons">
+                  <button class="btn btn-primary" id="chat-send-btn">Send</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===================== RUN SCREEN ===================== -->
+        <section class="preview-screen" data-screen="run">
+          <div class="run-screen-view">
+            <div class="card run-config-card">
+              <h3 class="card-title">Compose Tailored Draft</h3>
+              <div class="run-controls-row">
+                <div class="form-group app-selector-group">
+                  <label class="form-label">Target Application</label>
+                  <select class="form-input">
+                    <option>Oxide Computer — Staff Systems Software Engineer (drafted)</option>
+                    <option>Linear — Sync Engine Engineer (new)</option>
+                    <option>Zed Industries — Senior Rust Engineer (interview)</option>
+                  </select>
+                </div>
+                <div class="form-group" style="min-width: 220px; margin-bottom: 0;">
+                  <label class="form-label">Template</label>
+                  <select class="form-input">
+                    <option>classic-editorial (1 page)</option>
+                    <option>compact-two-page (2 pages)</option>
+                  </select>
+                </div>
+                <div class="run-buttons-group">
+                  <button class="btn btn-primary btn-start-run">Start Agent Run</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="run-status-bar">
+              <div class="status-indicator-col">
+                <span class="status-label">Status:</span>
+                <span class="status-val text-success">Completed (Draft v2 saved)</span>
+              </div>
+              <div class="elapsed-timer-col">
+                <span class="timer-label">Elapsed:</span>
+                <span class="timer-val font-mono">00:24</span>
+              </div>
+            </div>
+
+            <div class="alert-banner alert-success outcome-banner">
+              <div class="outcome-text">
+                <strong>Draft v2 created!</strong> Rendered 1 page with 1 advisory warning.
+              </div>
+              <button class="btn btn-secondary btn-sm" onclick="switchTab('review')">Open Draft Review →</button>
+            </div>
+
+            <div class="card event-stream-card">
+              <h3 class="card-title">Agent Activity Log</h3>
+              <div class="console-log-container">
+                <div class="console-line"><span class="console-time font-mono">17:42:08</span><span class="console-desc">Spawned Claude Code with Quire MCP server (stdio)</span></div>
+                <div class="console-line"><span class="console-time font-mono">17:42:11</span><span class="console-desc">Tool call: get_application_context (oxide-computer)</span></div>
+                <div class="console-line"><span class="console-time font-mono">17:42:15</span><span class="console-desc">Tool call: list_vault_entries (returned 4 entries, 14 verbatim highlights)</span></div>
+                <div class="console-line"><span class="console-time font-mono">17:42:26</span><span class="console-desc">Tool call: submit_draft — validated 6 verbatim highlights, compiled PDF (1 page)</span></div>
+                <div class="console-line"><span class="console-time font-mono">17:42:32</span><span class="console-desc">Run finished cleanly (cost: $0.14).</span></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===================== DRAFT REVIEW SCREEN ===================== -->
+        <section class="preview-screen" data-screen="review">
+          <div class="draft-review-view">
+            <div class="review-layout">
+              <header class="review-header-bar">
+                <div class="artifact-meta-headline">
+                  <h2>Oxide Computer — Staff Systems Software Engineer</h2>
+                  <div class="badges-row">
+                    <span class="badge draft">DRAFT v2</span>
+                    <span class="meta-text">Created: 2026-11-29T17:42:32Z</span>
+                  </div>
+                </div>
+                <div class="review-actions">
+                  <button class="btn btn-primary btn-finalise" id="open-finalise-btn">Finalise Artifact</button>
+                </div>
+              </header>
+
+              <div class="alert-banner alert-info" id="copy-banner" style="display: none;">
+                <span id="copy-banner-text"></span>
+              </div>
+
+              <div class="review-columns">
+                <section class="previews-column">
+                  <h3 class="section-title">CV Preview (1 page)</h3>
+                  <div class="preview-images-list">
+                    <div class="page-preview-wrapper">
+                      <div class="page-number-tag">Page 1</div>
+                      <div class="mock-cv-sheet">
+                        <div class="mock-cv-name">Clara Vance</div>
+                        <div class="mock-cv-meta">Edinburgh, UK · clara.vance@fastmail.com · github.com/claravance · claravance.dev/notes</div>
+
+                        <div class="mock-cv-section">
+                          <div class="mock-cv-section-title">Experience</div>
+                          <div class="mock-cv-role-line">
+                            <span>Staff Systems Engineer — Northbridge Telemetry</span>
+                            <span class="mock-cv-dates">2022-04 — Present</span>
+                          </div>
+                          <ul class="mock-cv-bullets">
+                            <li>Re-architected the WAL compaction pipeline in Rust, cutting p99 write latency from 48 ms to 6.2 ms under 120k events/sec load.</li>
+                            <li>Designed a deterministic SQLite snapshot sync protocol used across 14,000 desktop clients with zero data-loss incidents over 24 months.</li>
+                            <li>Mentored 5 engineers across storage and CLI teams; instituted property-based testing that caught 19 edge-case crash bugs prior to GA.</li>
+                          </ul>
+
+                          <div class="mock-cv-role-line">
+                            <span>Senior Infrastructure Engineer — Kelpie Cloud</span>
+                            <span class="mock-cv-dates">2019-01 — 2022-03</span>
+                          </div>
+                          <ul class="mock-cv-bullets">
+                            <li>Built zero-downtime NVMe volume migration tooling in Rust and Linux io_uring, moving 180 TB of live customer state without packet loss.</li>
+                            <li>Reduced cold-start times for internal build sandboxes by 64% via overlayfs image layering and static musl binaries.</li>
+                          </ul>
+                        </div>
+
+                        <div class="mock-cv-section">
+                          <div class="mock-cv-section-title">Selected Skills</div>
+                          <div style="font-family: var(--font-sans); font-size: 11.5px; color: #292524;">
+                            <strong>Languages:</strong> Rust, C, TypeScript · <strong>Storage &amp; Systems:</strong> SQLite &amp; WAL Internals, Linux io_uring, Tokio, PostgreSQL
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+
+                <section class="details-column">
+                  <div class="card warnings-card">
+                    <h3 class="card-title text-warning">Warnings (1)</h3>
+                    <div class="warnings-list">
+                      <div class="warning-item">
+                        <div class="warning-badge">HIGHLIGHT_DENSITY</div>
+                        <div class="warning-content">
+                          <strong>Compact Page Margin</strong>
+                          <p class="warning-message">Page 1 is at 94% vertical fill; adding another highlight may overflow to page 2.</p>
+                          <p class="warning-explanation">Advisory only — you can still finalise this draft if the visual preview looks balanced.</p>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="card email-card">
+                    <div class="card-header-flex">
+                      <h3 class="card-title">Outreach Email Draft</h3>
+                      <div class="email-actions-flex">
+                        <a href="mailto:hiring@oxide.computer" class="btn btn-secondary btn-sm">Open in Email Client (mailto:)</a>
+                      </div>
+                    </div>
+
+                    <div class="form-group">
+                      <div class="label-with-copy">
+                        <label>Subject</label>
+                        <button class="copy-btn" onclick="showCopyNotice('Copied subject to clipboard.')">Copy Subject</button>
+                      </div>
+                      <input type="text" class="input-field text-readonly" readonly value="Application: Staff Systems Software Engineer — Clara Vance" />
+                    </div>
+
+                    <div class="form-group">
+                      <div class="label-with-copy">
+                        <label>Body</label>
+                        <button class="copy-btn" onclick="showCopyNotice('Copied email body to clipboard (512 characters).')">Copy Body</button>
+                      </div>
+                      <textarea class="textarea-field text-readonly email-body-area" rows="8" readonly>Hello Oxide team,
+
+I've followed Oxide's work on co-designed hardware and Rust control-plane tooling for years, and I'm excited to apply for the Staff Systems Software Engineer role.
+
+Most recently at Northbridge Telemetry, I led the Rust WAL compaction rewrite (bringing p99 write latency from 48 ms down to 6.2 ms) and built our deterministic SQLite snapshot sync layer. I've attached a tailored 1-page CV with further details.
+
+Warm regards,
+Clara Vance</textarea>
+                    </div>
+                  </div>
+                </section>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===================== HISTORY SCREEN ===================== -->
+        <section class="preview-screen" data-screen="history">
+          <div class="history-screen">
+            <div class="history-header-bar">
+              <div class="history-select-group">
+                <label class="form-label">Application:</label>
+                <select class="form-input select-app">
+                  <option>Oxide Computer — Staff Systems Software Engineer</option>
+                  <option>Zed Industries — Senior Rust Engineer — Collaboration</option>
+                </select>
+              </div>
+              <div class="history-quick-actions">
+                <button class="btn btn-primary btn-sm" onclick="switchTab('run')">+ New Run</button>
+              </div>
+            </div>
+
+            <div class="artifact-cards">
+              <div class="artifact-card">
+                <div class="artifact-card-header">
+                  <div class="artifact-title-row">
+                    <span class="artifact-version">v2</span>
+                    <span class="badge draft">draft</span>
+                    <span class="artifact-pages">1 page</span>
+                  </div>
+                  <div class="artifact-actions">
+                    <button class="btn btn-secondary btn-sm" onclick="switchTab('review')">Review</button>
+                  </div>
+                </div>
+                <div class="artifact-details-grid">
+                  <div class="detail-item"><span class="detail-label">Created</span><span class="detail-value font-mono">2026-11-29 17:42</span></div>
+                  <div class="detail-item"><span class="detail-label">Template</span><span class="detail-value">classic-editorial</span></div>
+                  <div class="detail-item"><span class="detail-label">Warnings</span><span class="detail-value">1 warning</span></div>
+                  <div class="detail-item"><span class="detail-label">Finalised</span><span class="detail-value text-muted">—</span></div>
+                </div>
+              </div>
+
+              <div class="artifact-card">
+                <div class="artifact-card-header">
+                  <div class="artifact-title-row">
+                    <span class="artifact-version">v1</span>
+                    <span class="badge final">final</span>
+                    <span class="artifact-pages">1 page</span>
+                  </div>
+                  <div class="artifact-actions">
+                    <button class="btn btn-secondary btn-sm" onclick="switchTab('review')">Inspect</button>
+                  </div>
+                </div>
+                <div class="artifact-details-grid">
+                  <div class="detail-item"><span class="detail-label">Created</span><span class="detail-value font-mono">2026-11-26 11:15</span></div>
+                  <div class="detail-item"><span class="detail-label">Template</span><span class="detail-value">classic-editorial</span></div>
+                  <div class="detail-item"><span class="detail-label">Warnings</span><span class="detail-value">0 warnings</span></div>
+                  <div class="detail-item"><span class="detail-label">Finalised</span><span class="detail-value font-mono">2026-11-26 11:22</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===================== TEMPLATES SCREEN ===================== -->
+        <section class="preview-screen" data-screen="templates">
+          <div class="templates-screen">
+            <div class="templates-layout">
+              <div class="templates-sidebar">
+                <div class="templates-sidebar-header">
+                  <h3>Templates (2)</h3>
+                </div>
+                <div class="templates-nav-list">
+                  <div class="template-list-item active">
+                    <div class="template-item-top">
+                      <span class="template-name">classic-editorial</span>
+                      <span class="badge badge-kind">default</span>
+                    </div>
+                    <span class="template-meta">Target: 1 page · Built-in</span>
+                  </div>
+                  <div class="template-list-item">
+                    <div class="template-item-top">
+                      <span class="template-name">compact-two-page</span>
+                    </div>
+                    <span class="template-meta">Target: 2 pages · Custom</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="template-editor-pane">
+                <div class="editor-header-bar">
+                  <div class="editor-header-left">
+                    <h2>classic-editorial</h2>
+                    <span class="badge badge-kind">1 page target</span>
+                  </div>
+                  <div class="editor-header-actions">
+                    <button class="btn btn-secondary btn-sm">Validate &amp; Preview</button>
+                    <button class="btn btn-primary btn-sm">Save Template</button>
+                  </div>
+                </div>
+                <div class="source-editor-group">
+                  <label class="form-label">Typst Source (data passed via sys.inputs.cv_json — INV-3)</label>
+                  <textarea class="typst-editor form-textarea" rows="10">#let cv = json.decode(sys.inputs.cv_json)
+#set page(paper: "a4", margin: (x: 16mm, y: 15mm))
+#set text(font: "Inter", size: 9.5pt, fill: rgb("#1e1c19"))
+
+= #cv.profile.full_name
+#text(size: 8.5pt, fill: rgb("#686158"))[#cv.profile.location · #cv.profile.email]</textarea>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===================== SETTINGS SCREEN ===================== -->
+        <section class="preview-screen" data-screen="settings">
+          <div class="settings-screen">
+            <div class="settings-container">
+              <div class="settings-section">
+                <h4 class="subsection-title">Agent Runner Settings (SPEC 14, AGENT-1)</h4>
+
+                <div class="form-group">
+                  <label class="form-label">Active Agent Runner (agent.runner):</label>
+                  <select class="form-input">
+                    <option value="claude" selected>Claude Code (claude)</option>
+                    <option value="agy">Antigravity CLI (agy)</option>
+                  </select>
+                  <span class="form-hint">Choose which local CLI runner Quire invokes for Chat and Run screens.</span>
+                </div>
+
+                <div class="form-group">
+                  <label class="form-label">Claude CLI Path (agent.claude_path):</label>
+                  <input class="form-input" type="text" placeholder="Auto-detect in PATH (e.g. ~/.local/bin/claude)" value="" />
+                  <span class="form-hint">Leave blank to auto-detect <code>claude</code> on your system PATH.</span>
+                </div>
+
+                <div class="form-row">
+                  <div class="form-group">
+                    <label class="form-label">Timeout in Seconds (agent.timeout_secs):</label>
+                    <input class="form-input" type="number" value="300" />
+                    <span class="form-hint">Default: 300 seconds (5 minutes). Terminated if exceeded (AGENT-9).</span>
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label">Max Budget in USD (agent.max_budget_usd):</label>
+                    <input class="form-input" type="number" step="0.05" value="1.00" />
+                    <span class="form-hint">Passed as <code>--max-budget-usd</code> (default: 1.00 USD).</span>
+                  </div>
+                </div>
+
+                <div class="form-group checkbox-group">
+                  <label class="checkbox-label">
+                    <input type="checkbox" checked />
+                    <span>Run Claude in Bare Mode (agent.use_bare)</span>
+                  </label>
+                  <span class="form-hint">Passes <code>--bare</code> to prevent loading user configuration files.</span>
+                </div>
+              </div>
+
+              <div class="settings-section">
+                <h4 class="subsection-title">Intake Settings (SPEC 13, 14, INTAKE-4)</h4>
+                <div class="form-group checkbox-group">
+                  <label class="checkbox-label">
+                    <input type="checkbox" id="jina-checkbox" checked />
+                    <span>Enable Jina Reader for URL Extraction (intake.use_jina)</span>
+                  </label>
+                </div>
+                <div class="alert-banner alert-warning privacy-notice" id="jina-notice">
+                  <strong>Privacy Notice (INTAKE-4): </strong>
+                  <span>When Jina Reader is enabled, job posting URLs are transmitted to the third-party Jina service (r.jina.ai) to extract readable text. Do not enable this if you are applying through private links, internal portals, or confidential URLs.</span>
+                </div>
+              </div>
+
+              <div class="settings-section">
+                <h4 class="subsection-title">Export Settings (SPEC 14, SET-1, SET-2)</h4>
+                <div class="form-group">
+                  <label class="form-label">Export Directory (export.dir):</label>
+                  <input class="form-input" type="text" placeholder="~/.local/share/quire/exports" />
+                  <span class="form-hint">Directory where finalised PDF artifacts are copied. Defaults to <code>&lt;data_dir&gt;/exports</code>.</span>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Export Filename Pattern (export.filename):</label>
+                  <input class="form-input" type="text" value="{{full_name}} - {{company}} - {{role}}.pdf" />
+                  <span class="form-hint">Supported template placeholders: <code>{{full_name}}</code>, <code>{{company}}</code>, and <code>{{role}}</code>. Illegal filesystem characters will be sanitised to <code>-</code>.</span>
+                </div>
+              </div>
+
+              <div class="settings-actions">
+                <button class="btn btn-primary">Save Settings</button>
+                <button class="btn btn-secondary">Reset Defaults</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- Mock Modal (Add Application / Finalise Confirmation) -->
+  <div class="modal-backdrop" id="preview-modal" style="display: none;">
+    <div class="modal-dialog" id="preview-modal-dialog">
+      <div class="modal-header-flex">
+        <h3 class="modal-title" id="modal-title">Modal</h3>
+        <button class="modal-close-btn" id="modal-close-btn">✕</button>
+      </div>
+      <div class="modal-body-content" id="modal-body"></div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="modal-cancel-btn">Cancel</button>
+        <button class="btn btn-primary" id="modal-confirm-btn">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Preview-Only Collapsible Theme Lab -->
+  <div class="theme-lab" id="theme-lab">
+    <div class="theme-lab-header" id="theme-lab-header">
+      <div class="theme-lab-title">
+        <span class="theme-lab-swatch"></span>
+        <span>Theme Lab</span>
+      </div>
+      <button class="theme-lab-toggle" id="theme-lab-toggle" type="button">Hide ▾</button>
+    </div>
+    <div class="theme-lab-body">
+      <div class="theme-lab-group">
+        <span class="theme-lab-label">Paper</span>
+        <div class="theme-lab-pills" data-attr="data-paper">
+          <button class="theme-lab-pill active" data-val="ivory">Ivory</button>
+          <button class="theme-lab-pill" data-val="newsprint">Newsprint</button>
+          <button class="theme-lab-pill" data-val="drafting-white">Drafting</button>
+        </div>
+      </div>
+      <div class="theme-lab-group">
+        <span class="theme-lab-label">Ink</span>
+        <div class="theme-lab-pills" data-attr="data-ink">
+          <button class="theme-lab-pill active" data-val="fountain-blue">Fountain Blue</button>
+          <button class="theme-lab-pill" data-val="forest-ink">Forest Ink</button>
+          <button class="theme-lab-pill" data-val="terracotta">Terracotta</button>
+        </div>
+      </div>
+      <div class="theme-lab-group">
+        <span class="theme-lab-label">Headings</span>
+        <div class="theme-lab-pills" data-attr="data-headings">
+          <button class="theme-lab-pill active" data-val="serif">Serif</button>
+          <button class="theme-lab-pill" data-val="sans">Sans</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const TAB_META = {
+      vault: {
+        title: "Profile",
+        subtitle: "Maintain your career profile, experience entries, verbatim highlights, skills, and tags, or auto-fill from an existing resume."
+      },
+      chat: {
+        title: "Chat",
+        subtitle: "Talk naturally with your configured agent to update your career profile, log job applications, and draft CVs via MCP tools."
+      },
+      applications: {
+        title: "Applications",
+        subtitle: "Track job applications, fetch or paste job descriptions, and manage statuses."
+      },
+      run: {
+        title: "Run",
+        subtitle: "Run Claude Code or Antigravity (agy) against your career profile to compose a tailored CV and email draft."
+      },
+      review: {
+        title: "Draft Review",
+        subtitle: "Inspect 2x page previews, check validation warnings, copy outreach emails, and finalise."
+      },
+      history: {
+        title: "History",
+        subtitle: "Browse all draft and finalised CV versions for each job application."
+      },
+      templates: {
+        title: "Templates",
+        subtitle: "Customize Typst CV templates and target page counts with compile-time validation."
+      },
+      settings: {
+        title: "Settings",
+        subtitle: "Configure agent runner (Claude or AGY), paths, timeouts, budgets, intake privacy, and export filenames."
+      }
+    };
+
+    function switchTab(tabId) {
+      document.querySelectorAll("#nav-links .nav-item").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.tab === tabId);
+      });
+      document.querySelectorAll(".preview-screen").forEach((sec) => {
+        sec.classList.toggle("active", sec.dataset.screen === tabId);
+      });
+      const meta = TAB_META[tabId];
+      if (meta) {
+        document.getElementById("header-title").textContent = meta.title;
+        document.getElementById("header-subtitle").textContent = meta.subtitle;
+      }
+    }
+
+    document.querySelectorAll("#nav-links .nav-item").forEach((btn) => {
+      btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+    });
+
+    // Vault subnav tabs
+    document.querySelectorAll("#vault-subnav .subnav-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const sub = btn.dataset.subtab;
+        document.querySelectorAll("#vault-subnav .subnav-btn").forEach((b) => {
+          b.classList.toggle("active", b.dataset.subtab === sub);
+        });
+        document.querySelectorAll(".vault-subpanel").forEach((p) => {
+          p.classList.toggle("active", p.dataset.subpanel === sub);
+        });
+      });
+    });
+
+    // Applications status dropdown styling
+    function updateStatusClass(sel) {
+      sel.className = "status-select status-" + sel.value;
+    }
+
+    // Draft Review copy feedback
+    function showCopyNotice(msg) {
+      const banner = document.getElementById("copy-banner");
+      document.getElementById("copy-banner-text").textContent = msg;
+      banner.style.display = "block";
+    }
+
+    // Settings Jina privacy notice toggle
+    const jinaCheckbox = document.getElementById("jina-checkbox");
+    const jinaNotice = document.getElementById("jina-notice");
+    jinaCheckbox.addEventListener("change", () => {
+      jinaNotice.style.display = jinaCheckbox.checked ? "block" : "none";
+    });
+
+    // Chat composer mock send
+    document.getElementById("chat-send-btn").addEventListener("click", () => {
+      const input = document.getElementById("chat-input");
+      const text = input.value.trim();
+      if (!text) return;
+      const list = document.getElementById("chat-messages-list");
+      const row = document.createElement("div");
+      row.className = "chat-bubble-row user";
+      row.innerHTML = `<div class="chat-bubble user"><div class="chat-bubble-meta"><span class="chat-bubble-role">You</span><span class="chat-bubble-time">now</span></div><div class="chat-bubble-content"></div></div>`;
+      row.querySelector(".chat-bubble-content").textContent = text;
+      list.appendChild(row);
+      input.value = "";
+    });
+
+    // Modal helpers
+    const modal = document.getElementById("preview-modal");
+    const modalDialog = document.getElementById("preview-modal-dialog");
+    const closeModal = () => { modal.style.display = "none"; };
+    document.getElementById("modal-close-btn").addEventListener("click", closeModal);
+    document.getElementById("modal-cancel-btn").addEventListener("click", closeModal);
+    document.getElementById("modal-confirm-btn").addEventListener("click", closeModal);
+
+    document.getElementById("open-add-app-btn").addEventListener("click", () => {
+      modalDialog.className = "modal-dialog modal-lg";
+      document.getElementById("modal-title").textContent = "New Application: Step 1 (Input)";
+      document.getElementById("modal-body").innerHTML = `
+        <div class="form-row-2col">
+          <div class="form-group"><label>Company Name *</label><input class="input-field" placeholder="e.g. Oxide Computer" /></div>
+          <div class="form-group"><label>Role / Title *</label><input class="input-field" placeholder="e.g. Staff Systems Engineer" /></div>
+        </div>
+        <div class="form-group"><label>Source URL (optional)</label><input class="input-field" placeholder="https://oxide.computer/careers/..." /></div>
+        <div class="form-group"><label>Job Description *</label><textarea class="textarea-field" rows="5" placeholder="Paste job description text..."></textarea></div>
+      `;
+      document.getElementById("modal-confirm-btn").textContent = "Review & Confirm →";
+      modal.style.display = "flex";
+    });
+
+    document.getElementById("open-finalise-btn").addEventListener("click", () => {
+      modalDialog.className = "modal-dialog";
+      document.getElementById("modal-title").textContent = "Finalise Draft v2?";
+      document.getElementById("modal-body").innerHTML = `
+        <p class="warning-lead">This action is permanent and marks the artifact immutable (INV-5).</p>
+        <p>Quire will export <code>Clara-Vance-Oxide-Computer-Staff-Systems-Software-Engineer.pdf</code> to your configured export directory.</p>
+      `;
+      document.getElementById("modal-confirm-btn").textContent = "Finalise & Export PDF";
+      modal.style.display = "flex";
+    });
+
+    // Theme Lab toggle & variant switching
+    const themeLab = document.getElementById("theme-lab");
+    const themeLabToggle = document.getElementById("theme-lab-toggle");
+    document.getElementById("theme-lab-header").addEventListener("click", () => {
+      themeLab.classList.toggle("collapsed");
+      themeLabToggle.textContent = themeLab.classList.contains("collapsed") ? "Show ▴" : "Hide ▾";
+    });
+
+    function setVariant(attr, val) {
+      document.documentElement.setAttribute(attr, val);
+      const group = document.querySelector(`.theme-lab-pills[data-attr="${attr}"]`);
+      if (group) {
+        group.querySelectorAll(".theme-lab-pill").forEach((pill) => {
+          pill.classList.toggle("active", pill.dataset.val === val);
+        });
+      }
+    }
+
+    document.querySelectorAll(".theme-lab-pills").forEach((group) => {
+      const attr = group.dataset.attr;
+      group.querySelectorAll(".theme-lab-pill").forEach((pill) => {
+        pill.addEventListener("click", () => setVariant(attr, pill.dataset.val));
+      });
+    });
+
+    // Optional Dovetail postMessage variant support
+    window.addEventListener("message", (e) => {
+      const v = e.data && e.data.dovetailVariants;
+      if (!v) return;
+      if (v.paper) setVariant("data-paper", v.paper);
+      if (v.ink) setVariant("data-ink", v.ink);
+      if (v.headings) setVariant("data-headings", v.headings);
+    });
+  </script>
+</body>
+</html>
