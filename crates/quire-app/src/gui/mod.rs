@@ -138,7 +138,7 @@ pub fn run_gui() -> ExitCode {
     tracing::info!("Starting Quire GUI");
 
     let cfg = Config::new()
-        .with_background_color((250, 247, 240, 255))
+        .with_background_color((232, 228, 216, 255))
         .with_window(
             WindowBuilder::new()
                 .with_title("Quire — Career Profile & CV Generator")
@@ -243,6 +243,9 @@ pub fn App() -> Element {
                             onclick: move |_| {
                                 active_tab.set(tab);
                             },
+                            span { class: "nav-icon-badge",
+                                {render_tab_icon(tab)}
+                            }
                             span { class: "nav-item-label", "{tab.label()}" }
                         }
                     }
@@ -275,6 +278,127 @@ pub fn App() -> Element {
                 }
             }
         }
+    }
+}
+
+/// Crisp minimal inline SVG icons for the floating navigation rail.
+fn render_tab_icon(tab: Tab) -> Element {
+    match tab {
+        Tab::Vault => rsx! {
+            svg {
+                width: "15",
+                height: "15",
+                view_box: "0 0 24 24",
+                fill: "none",
+                stroke: "currentColor",
+                stroke_width: "1.9",
+                stroke_linecap: "round",
+                stroke_linejoin: "round",
+                circle { cx: "12", cy: "8", r: "4" }
+                path { d: "M4.5 20a7.5 7.5 0 0 1 15 0" }
+            }
+        },
+        Tab::Chat => rsx! {
+            svg {
+                width: "15",
+                height: "15",
+                view_box: "0 0 24 24",
+                fill: "none",
+                stroke: "currentColor",
+                stroke_width: "1.9",
+                stroke_linecap: "round",
+                stroke_linejoin: "round",
+                path { d: "M21 12a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-2.9-.4-4.1-1.1L3.5 20.5l1.1-4.9A8.5 8.5 0 1 1 21 12Z" }
+            }
+        },
+        Tab::Applications => rsx! {
+            svg {
+                width: "15",
+                height: "15",
+                view_box: "0 0 24 24",
+                fill: "none",
+                stroke: "currentColor",
+                stroke_width: "1.9",
+                stroke_linecap: "round",
+                stroke_linejoin: "round",
+                rect { x: "3", y: "7", width: "18", height: "13", rx: "2.5" }
+                path { d: "M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" }
+                path { d: "M3 12h18" }
+            }
+        },
+        Tab::Run => rsx! {
+            svg {
+                width: "15",
+                height: "15",
+                view_box: "0 0 24 24",
+                fill: "none",
+                stroke: "currentColor",
+                stroke_width: "1.9",
+                stroke_linecap: "round",
+                stroke_linejoin: "round",
+                polygon { points: "6 4 20 12 6 20 6 4" }
+            }
+        },
+        Tab::DraftReview => rsx! {
+            svg {
+                width: "15",
+                height: "15",
+                view_box: "0 0 24 24",
+                fill: "none",
+                stroke: "currentColor",
+                stroke_width: "1.9",
+                stroke_linecap: "round",
+                stroke_linejoin: "round",
+                path { d: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" }
+                path { d: "M14 3v5h5" }
+                path { d: "M9 14l2 2 4-4" }
+            }
+        },
+        Tab::History => rsx! {
+            svg {
+                width: "15",
+                height: "15",
+                view_box: "0 0 24 24",
+                fill: "none",
+                stroke: "currentColor",
+                stroke_width: "1.9",
+                stroke_linecap: "round",
+                stroke_linejoin: "round",
+                circle { cx: "12", cy: "12", r: "8.5" }
+                path { d: "M12 7.5V12l3 1.8" }
+            }
+        },
+        Tab::Templates => rsx! {
+            svg {
+                width: "15",
+                height: "15",
+                view_box: "0 0 24 24",
+                fill: "none",
+                stroke: "currentColor",
+                stroke_width: "1.9",
+                stroke_linecap: "round",
+                stroke_linejoin: "round",
+                rect { x: "3.5", y: "3.5", width: "17", height: "17", rx: "2.5" }
+                path { d: "M3.5 9.5h17" }
+                path { d: "M10 9.5v11" }
+            }
+        },
+        Tab::Settings => rsx! {
+            svg {
+                width: "15",
+                height: "15",
+                view_box: "0 0 24 24",
+                fill: "none",
+                stroke: "currentColor",
+                stroke_width: "1.9",
+                stroke_linecap: "round",
+                stroke_linejoin: "round",
+                path { d: "M4 7h10" }
+                circle { cx: "17", cy: "7", r: "2.5" }
+                path { d: "M20 17H10" }
+                circle { cx: "7", cy: "17", r: "2.5" }
+            }
+        },
     }
 }
 

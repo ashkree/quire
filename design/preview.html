@@ -1,65 +1,78 @@
 <!DOCTYPE html>
-<html lang="en" data-paper="ivory" data-ink="fountain-blue" data-headings="serif">
+<html lang="en" data-paper="parchment" data-ink="lavender-haze" data-headings="serif">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Quire — Paper &amp; Notes UI Preview</title>
+  <title>Quire — Floating Paper &amp; Asphalt UI Preview</title>
   <link rel="stylesheet" href="../assets/styles/app.css" />
   <style>
     /* =====================================================================
      * Preview-Only Theme Lab Overrides (NOT bundled into the Rust app)
+     * Strict zero pure-white / zero pure-black palette across all presets.
      * ===================================================================== */
 
     /* Paper surface presets */
-    :root[data-paper="newsprint"] {
-      --bg-primary: #f3f1ec;
-      --bg-sidebar: #e9e6df;
-      --bg-secondary: #fbfaf7;
-      --bg-tertiary: #eeebe4;
-      --bg-elevated: #e3dfd6;
-      --bg-code: #eeebe4;
-      --bg-readonly: #f2f0ea;
-      --border-color: #d8d4ca;
-      --border-subtle: #e5e1d8;
-      --border-strong: #c2bdb1;
-      --text-primary: #1a1a18;
-      --text-secondary: #5c5a54;
-      --text-muted: #7f7c75;
+    :root[data-paper="warm-sand"] {
+      --bg-primary: #ede3ce;
+      --bg-card: #f6f0e2;
+      --bg-sidebar: #f6f0e2;
+      --bg-secondary: #f6f0e2;
+      --bg-paper-soft: #f1e9d7;
+      --bg-inset: #ebe2ce;
+      --bg-tertiary: #ebe2ce;
+      --bg-elevated: #e2d7be;
+      --bg-code: #ebe2ce;
+      --bg-readonly: #f0e8d6;
+      --border-color: #d8ccb2;
+      --border-subtle: #e5dac3;
+      --border-strong: #c4b596;
+      --ink-asphalt: #342f29;
+      --ink-asphalt-hover: #464038;
+      --text-on-asphalt: #f1e9d7;
+      --text-primary: #342f29;
+      --text-secondary: #61584d;
+      --text-muted: #8a7f70;
     }
 
-    :root[data-paper="drafting-white"] {
-      --bg-primary: #f8f9fa;
-      --bg-sidebar: #f0f2f4;
-      --bg-secondary: #ffffff;
-      --bg-tertiary: #f3f5f7;
-      --bg-elevated: #e8ecf0;
-      --bg-code: #f4f6f8;
-      --bg-readonly: #f6f8fa;
-      --border-color: #dfe3e8;
-      --border-subtle: #ebeef2;
-      --border-strong: #c6cdd5;
-      --text-primary: #181b1f;
-      --text-secondary: #586069;
-      --text-muted: #7b848f;
+    :root[data-paper="oat-linen"] {
+      --bg-primary: #e4e1d8;
+      --bg-card: #f2efe7;
+      --bg-sidebar: #f2efe7;
+      --bg-secondary: #f2efe7;
+      --bg-paper-soft: #ece8df;
+      --bg-inset: #e8e4da;
+      --bg-tertiary: #e8e4da;
+      --bg-elevated: #ded9cd;
+      --bg-code: #e8e4da;
+      --bg-readonly: #ece8df;
+      --border-color: #d4cfc3;
+      --border-subtle: #e2ddd2;
+      --border-strong: #c0b9aa;
+      --ink-asphalt: #2e2e2b;
+      --ink-asphalt-hover: #3f3f3b;
+      --text-on-asphalt: #ece8df;
+      --text-primary: #2e2e2b;
+      --text-secondary: #595750;
+      --text-muted: #807d74;
     }
 
-    /* Fountain-pen ink presets */
-    :root[data-ink="forest-ink"] {
-      --accent: #275440;
-      --accent-hover: #1d4030;
-      --accent-text: #1f4736;
-      --accent-soft: rgba(39, 84, 64, 0.09);
-      --accent-border: rgba(39, 84, 64, 0.28);
-      --accent-focus: rgba(39, 84, 64, 0.18);
+    /* Calm Accent presets */
+    :root[data-ink="sage-ink"] {
+      --accent: #84a98c;
+      --accent-hover: #6f9778;
+      --accent-text: #3b6347;
+      --accent-soft: rgba(132, 169, 140, 0.20);
+      --accent-border: rgba(132, 169, 140, 0.48);
+      --accent-focus: rgba(132, 169, 140, 0.36);
     }
 
     :root[data-ink="terracotta"] {
-      --accent: #9e472a;
-      --accent-hover: #7f371f;
-      --accent-text: #883b21;
-      --accent-soft: rgba(158, 71, 42, 0.09);
-      --accent-border: rgba(158, 71, 42, 0.3);
-      --accent-focus: rgba(158, 71, 42, 0.18);
+      --accent: #d2886e;
+      --accent-hover: #be7359;
+      --accent-text: #944a32;
+      --accent-soft: rgba(210, 136, 110, 0.20);
+      --accent-border: rgba(210, 136, 110, 0.48);
+      --accent-focus: rgba(210, 136, 110, 0.36);
     }
 
     /* Heading typography presets */
@@ -87,10 +100,10 @@
       right: 20px;
       bottom: 18px;
       z-index: 2000;
-      background-color: var(--bg-secondary);
-      border: 1px solid var(--border-strong);
-      border-radius: 10px;
-      box-shadow: 0 10px 30px rgba(30, 28, 25, 0.16);
+      background-color: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: 18px;
+      box-shadow: 0 12px 32px rgba(48, 47, 44, 0.14);
       font-size: 12px;
       color: var(--text-primary);
       max-width: calc(100vw - 40px);
@@ -100,24 +113,24 @@
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      padding: 8px 12px;
+      padding: 9px 14px;
       cursor: pointer;
       user-select: none;
     }
     .theme-lab-title {
       display: flex;
       align-items: center;
-      gap: 7px;
+      gap: 8px;
       font-weight: 600;
       font-size: 12px;
       color: var(--text-primary);
     }
     .theme-lab-swatch {
-      width: 10px;
-      height: 10px;
+      width: 11px;
+      height: 11px;
       border-radius: 50%;
       background-color: var(--accent);
-      border: 1px solid rgba(0, 0, 0, 0.15);
+      border: 1px solid rgba(48, 47, 44, 0.18);
     }
     .theme-lab-toggle {
       font-family: var(--font-mono);
@@ -132,8 +145,8 @@
       flex-wrap: wrap;
       align-items: center;
       gap: 14px;
-      padding: 10px 12px 12px;
-      border-top: 1px solid var(--border-color);
+      padding: 10px 14px 12px;
+      border-top: 1px solid var(--border-subtle);
     }
     .theme-lab.collapsed .theme-lab-body {
       display: none;
@@ -153,9 +166,9 @@
     }
     .theme-lab-pills {
       display: inline-flex;
-      background-color: var(--bg-tertiary);
+      background-color: var(--bg-inset);
       border: 1px solid var(--border-color);
-      border-radius: 6px;
+      border-radius: 999px;
       padding: 2px;
       gap: 2px;
     }
@@ -166,27 +179,27 @@
       font-family: inherit;
       font-size: 11.5px;
       font-weight: 500;
-      padding: 4px 8px;
-      border-radius: 4px;
+      padding: 4px 10px;
+      border-radius: 999px;
       cursor: pointer;
-      transition: background-color 0.1s ease, color 0.1s ease;
+      transition: background-color 0.12s ease, color 0.12s ease;
     }
     .theme-lab-pill:hover {
       color: var(--text-primary);
     }
     .theme-lab-pill.active {
-      background-color: var(--bg-secondary);
-      color: var(--accent-text);
+      background-color: var(--ink-asphalt);
+      color: var(--text-on-asphalt);
       font-weight: 600;
-      box-shadow: 0 1px 2px rgba(30, 28, 25, 0.08);
+      box-shadow: 0 2px 6px rgba(48, 47, 44, 0.14);
     }
 
     /* Mock CV Sheet inside Draft Review */
     .mock-cv-sheet {
-      background: #ffffff;
-      color: #1c1917;
+      background: #f7f5ee;
+      color: #302f2c;
       padding: 32px 34px;
-      border-radius: 3px;
+      border-radius: 10px;
       box-shadow: var(--shadow-sheet);
       font-family: var(--font-serif);
       line-height: 1.45;
@@ -195,15 +208,15 @@
       font-size: 22px;
       font-weight: 700;
       letter-spacing: -0.01em;
-      color: #111111;
+      color: #302f2c;
     }
     .mock-cv-meta {
       font-family: var(--font-sans);
       font-size: 11px;
-      color: #57534e;
+      color: #5c5952;
       margin-top: 3px;
       padding-bottom: 10px;
-      border-bottom: 1px solid #d6d3d1;
+      border-bottom: 1px solid #d9d3c4;
     }
     .mock-cv-section {
       margin-top: 14px;
@@ -214,7 +227,7 @@
       font-weight: 700;
       letter-spacing: 0.1em;
       text-transform: uppercase;
-      color: #2b4c7e;
+      color: var(--accent-text);
       margin-bottom: 6px;
     }
     .mock-cv-role-line {
@@ -228,13 +241,13 @@
       font-family: var(--font-mono);
       font-size: 10.5px;
       font-weight: 500;
-      color: #57534e;
+      color: #5c5952;
     }
     .mock-cv-bullets {
       margin: 4px 0 8px 16px;
       font-family: var(--font-sans);
       font-size: 11.5px;
-      color: #292524;
+      color: #302f2c;
       display: flex;
       flex-direction: column;
       gap: 4px;
@@ -255,14 +268,54 @@
 
       <div class="nav-section-label">WORKSPACE</div>
       <nav class="nav-links" id="nav-links">
-        <button class="nav-item" data-tab="vault"><span class="nav-item-label">Profile</span></button>
-        <button class="nav-item" data-tab="chat"><span class="nav-item-label">Chat</span></button>
-        <button class="nav-item active" data-tab="applications"><span class="nav-item-label">Applications</span></button>
-        <button class="nav-item" data-tab="run"><span class="nav-item-label">Run</span></button>
-        <button class="nav-item" data-tab="review"><span class="nav-item-label">Draft Review</span></button>
-        <button class="nav-item" data-tab="history"><span class="nav-item-label">History</span></button>
-        <button class="nav-item" data-tab="templates"><span class="nav-item-label">Templates</span></button>
-        <button class="nav-item" data-tab="settings"><span class="nav-item-label">Settings</span></button>
+        <button class="nav-item" data-tab="vault">
+          <span class="nav-icon-badge">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></svg>
+          </span>
+          <span class="nav-item-label">Profile</span>
+        </button>
+        <button class="nav-item" data-tab="chat">
+          <span class="nav-icon-badge">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-2.9-.4-4.1-1.1L3.5 20.5l1.1-4.9A8.5 8.5 0 1 1 21 12Z"/></svg>
+          </span>
+          <span class="nav-item-label">Chat</span>
+        </button>
+        <button class="nav-item active" data-tab="applications">
+          <span class="nav-icon-badge">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2.5"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M3 12h18"/></svg>
+          </span>
+          <span class="nav-item-label">Applications</span>
+        </button>
+        <button class="nav-item" data-tab="run">
+          <span class="nav-icon-badge">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+          </span>
+          <span class="nav-item-label">Run</span>
+        </button>
+        <button class="nav-item" data-tab="review">
+          <span class="nav-icon-badge">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5"/><path d="M9 14l2 2 4-4"/></svg>
+          </span>
+          <span class="nav-item-label">Draft Review</span>
+        </button>
+        <button class="nav-item" data-tab="history">
+          <span class="nav-icon-badge">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 1.8"/></svg>
+          </span>
+          <span class="nav-item-label">History</span>
+        </button>
+        <button class="nav-item" data-tab="templates">
+          <span class="nav-icon-badge">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="2.5"/><path d="M3.5 9.5h17"/><path d="M10 9.5v11"/></svg>
+          </span>
+          <span class="nav-item-label">Templates</span>
+        </button>
+        <button class="nav-item" data-tab="settings">
+          <span class="nav-icon-badge">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10"/><circle cx="17" cy="7" r="2.5"/><path d="M20 17H10"/><circle cx="7" cy="17" r="2.5"/></svg>
+          </span>
+          <span class="nav-item-label">Settings</span>
+        </button>
       </nav>
 
       <div class="sidebar-footer">
@@ -1099,16 +1152,16 @@ Clara Vance</textarea>
       <div class="theme-lab-group">
         <span class="theme-lab-label">Paper</span>
         <div class="theme-lab-pills" data-attr="data-paper">
-          <button class="theme-lab-pill active" data-val="ivory">Ivory</button>
-          <button class="theme-lab-pill" data-val="newsprint">Newsprint</button>
-          <button class="theme-lab-pill" data-val="drafting-white">Drafting</button>
+          <button class="theme-lab-pill active" data-val="parchment">Parchment</button>
+          <button class="theme-lab-pill" data-val="warm-sand">Warm Sand</button>
+          <button class="theme-lab-pill" data-val="oat-linen">Oat Linen</button>
         </div>
       </div>
       <div class="theme-lab-group">
-        <span class="theme-lab-label">Ink</span>
+        <span class="theme-lab-label">Accent</span>
         <div class="theme-lab-pills" data-attr="data-ink">
-          <button class="theme-lab-pill active" data-val="fountain-blue">Fountain Blue</button>
-          <button class="theme-lab-pill" data-val="forest-ink">Forest Ink</button>
+          <button class="theme-lab-pill active" data-val="lavender-haze">Lavender Haze</button>
+          <button class="theme-lab-pill" data-val="sage-ink">Sage Ink</button>
           <button class="theme-lab-pill" data-val="terracotta">Terracotta</button>
         </div>
       </div>
