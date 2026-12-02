@@ -20,7 +20,7 @@ The order is deliberate: core and CLI first, MCP and agent next, GUI last. The t
   - Done when: `cargo build --workspace` passes; `cargo tree -p quire-core` shows no Dioxus, rmcp, or tokio process crates.
 - [x] **T0.2 Pin dependencies.** Add exact versions (`=x.y.z`) for dioxus (0.7 series), rmcp, typst-as-lib and the Typst crates it uses, sqlx (sqlite, runtime-tokio, migrate), serde, serde_json, toml, uuid (v7), thiserror, anyhow, tracing, directories, tokio. Record every version in `DECISIONS.md` D-016.
   - Done when: `Cargo.lock` is committed and D-016 lists every pinned crate.
-- [ ] **T0.3 CI.** GitHub Actions on `ubuntu-latest` and `macos-latest`: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, with `SQLX_OFFLINE=true`.
+- [x] **T0.3 CI.** *(Dropped — GitHub Actions CI not needed per user decision, D-034.)*
   - Implements: NFR-4
   - Done when: CI is green on an empty-but-compiling workspace.
 - [x] **T0.4 Data directory.** `quire_core::paths` resolving data dir, config dir and `QUIRE_DATA_DIR` override.

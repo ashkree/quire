@@ -117,15 +117,15 @@ Reason: a certification has no duration, while a current job or project does. Ch
 Every maximal digit run is checked, including runs touching letters (`Q3`, `50ms`, `10TB`, `p99`). A `k`, `m`, `bn` or `x` suffix is part of the number only when it ends the word, so `50ms` yields `50` and `5k` yields `5k`; `%` always attaches.
 Reason: the spec defines a number as a maximal run of `\d+([.,]\d+)?`, and skipping runs next to letters let unsourced numbers through. Taking a suffix only at word end keeps `50ms` comparable with a vault `50 ms`. Chosen by the owner after the 2026-11-17 review.
 
-**D-025 Vault import archives referenced rows instead of deleting them** (2026-11-17, proposed)
+**D-025 Vault import archives referenced rows instead of deleting them** (2026-11-17, accepted)
 VAULT-2 says import replaces the vault; DB-6 allows hard delete only for unreferenced entries. Import therefore treats an entry or highlight absent from the file as follows: already archived, keep it untouched (export omits archived rows, so a round trip must not destroy them); referenced by any artifact, archive it; otherwise delete it. VAULT-4 still refuses when the row is active and a final artifact references it. Rows present in the file are upserted by id and un-archived, and tags are upserted by slug so their ids are stable.
 Reason: reconciles VAULT-2 with DB-6 and makes export then import lossless (VAULT-3).
 
-**D-026 CLI-1 exit codes for agent runs** (2026-11-17, proposed)
+**D-026 CLI-1 exit codes for agent runs** (2026-11-17, accepted)
 `quire generate` exits 1 when the user can fix the cause: `claude` missing or not logged in, an unknown application or template, or a run they cancelled (Ctrl-C). Agent failures (timeout, crash, unparseable or invalid output) and database or I/O failures exit 2. `quire artifact export` exits 1 for an unknown artifact or an unwritable `--out` path, 2 otherwise.
 Reason: CLI-1 splits user errors from internal ones; agent misbehaviour is not caused by the user's input.
 
-**D-027 Confirming fetched text on the command line** (2026-11-17, proposed)
+**D-027 Confirming fetched text on the command line** (2026-11-17, accepted)
 `quire app add --url` prints the fetched text to stderr and asks `[y]es / [e]dit / [N]o`. Edit opens `$VISUAL`, `$EDITOR` or `vi` on a temporary file and shows the result again. Anything but yes, including closed stdin, saves nothing and exits 1. The prompt reads stdin even when it is not a terminal, so scripts can answer it.
 Reason: INTAKE-3 requires fetched text to be shown for confirmation and editing before it is saved. Stdout stays the application id (CLI-1).
 
@@ -149,3 +149,6 @@ Quire provides a built-in `Chat` tab in the Dioxus GUI backed by `quire-agent::c
 
 **D-033 Floating top icon-only rail and 5-tab Create workspace** (2026-12-02, accepted)
 The GUI shell replaces the left sidebar and visible `SQLite live sync (1s)` badge with a centered Excalidraw-style floating top icon-only capsule rail (`#F4F2EA` paper capsule on `#E8E4D8` parchment canvas, `#302F2C` Asphalt active icon pill with `#EFEDE3` ink, CSS hover tooltips, zero `#FFFFFF`/`#000000`). Background 1-second `PRAGMA data_version` polling remains active silently per `ARCH-2`. Top-level navigation is streamlined to 5 tabs in exact order: `Create` (default), `Profile`, `Chat`, `Applications`, and `Settings`. `Create` (`crates/quire-app/src/gui/create.rs`) unifies `Generate` (`run::RunScreen`) and `Draft Review` (`review::DraftReviewScreen`) behind a segmented toggle (auto-switching to `Draft Review` upon run completion and directly reachable from `Applications`'s `Generate CV` / `Review Draft` actions) and provides a header `Templates` pill button opening `templates::TemplatesScreen` with a `← Back to Create` action. Standalone `History` and `Templates` top-level tabs are removed; `assets/styles/app.css` and `design/preview.html` stay synchronized (`NFR-3`). Reason: reduces navigation clutter, gives full horizontal canvas width to CV creation and review, and keeps the primary workflow in one default workspace.
+
+**D-034 Drop GitHub Actions CI (T0.3 / NFR-4)** (2026-12-02, accepted)
+GitHub Actions CI (`PLAN T0.3`, `SPEC NFR-4`) is dropped. Local checks (`cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`) are run directly during development instead. Reason: user decided GitHub Actions CI is not needed for this project.
