@@ -28,6 +28,12 @@ pub enum VaultSection {
     AutoFill,
 }
 
+/// Return true if `url` uses an allowed external scheme (`http://`, `https://`, or `mailto:`).
+pub fn is_safe_external_url(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    lower.starts_with("https://") || lower.starts_with("http://") || lower.starts_with("mailto:")
+}
+
 /// Validate profile form inputs.
 pub fn validate_profile_form(full_name: &str, email: &str) -> Result<(), &'static str> {
     if full_name.trim().is_empty() {
@@ -361,7 +367,18 @@ fn ProfileEditor(
                                     div { key: "{link.id}", class: "link-row",
                                         div { class: "link-info",
                                             strong { "{link.label}" }
-                                            span { class: "link-url", "{link.url}" }
+                                            if is_safe_external_url(&link.url) {
+                                                a {
+                                                    class: "link-url",
+                                                    href: "{link.url.trim()}",
+                                                    target: "_blank",
+                                                    rel: "noopener noreferrer",
+                                                    style: "cursor: pointer;",
+                                                    "{link.url}"
+                                                }
+                                            } else {
+                                                span { class: "link-url", "{link.url}" }
+                                            }
                                         }
                                         button {
                                             class: "btn btn-danger btn-xs",

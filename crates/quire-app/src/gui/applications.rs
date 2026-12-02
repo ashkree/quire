@@ -10,6 +10,12 @@ pub use quire_core::{is_valid_status, update_application_status, VALID_STATUSES}
 
 use crate::gui::{CreateMode, GuiContext, Tab};
 
+/// Return true if `url` uses an allowed HTTP(S) scheme for external navigation.
+pub fn is_safe_http_url(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    lower.starts_with("https://") || lower.starts_with("http://")
+}
+
 /// Compute client-side intake warnings before saving (INTAKE-5, INTAKE-6).
 pub fn check_intake_warnings(jd_text: &str, is_duplicate_url: bool) -> Vec<String> {
     let mut warnings = Vec::new();
@@ -170,11 +176,14 @@ pub fn ApplicationsScreen() -> Element {
                                                 div { class: "role-cell",
                                                     span { "{app.role}" }
                                                     if let Some(url) = &app.source_url {
-                                                        a {
-                                                            href: "{url}",
-                                                            target: "_blank",
-                                                            class: "source-url-link",
-                                                            "Link ↗"
+                                                        if is_safe_http_url(url) {
+                                                            a {
+                                                                href: "{url.trim()}",
+                                                                target: "_blank",
+                                                                rel: "noopener noreferrer",
+                                                                class: "source-url-link",
+                                                                "Link ↗"
+                                                            }
                                                         }
                                                     }
                                                 }
