@@ -665,11 +665,16 @@
               <button class="subnav-btn" type="button" data-subtab="autofill">Auto-Fill</button>
             </div>
 
-            <div class="vault-subpanel active" data-subpanel="profile" id="profile-basic-panel"></div>
-            <div class="vault-subpanel" data-subpanel="entries" id="profile-entries-panel"></div>
-            <div class="vault-subpanel" data-subpanel="skills" id="profile-skills-panel"></div>
-            <div class="vault-subpanel" data-subpanel="tags" id="profile-tags-panel"></div>
-            <div class="vault-subpanel" data-subpanel="autofill" id="profile-autofill-panel"></div>
+            <div class="workspace-split">
+              <div class="workspace-main">
+                <div class="vault-subpanel active" data-subpanel="profile" id="profile-basic-panel"></div>
+                <div class="vault-subpanel" data-subpanel="entries" id="profile-entries-panel"></div>
+                <div class="vault-subpanel" data-subpanel="skills" id="profile-skills-panel"></div>
+                <div class="vault-subpanel" data-subpanel="tags" id="profile-tags-panel"></div>
+                <div class="vault-subpanel" data-subpanel="autofill" id="profile-autofill-panel"></div>
+              </div>
+              <aside class="workspace-side" id="profile-supporting-pane" aria-label="Live Profile Snapshot & Vault Health"></aside>
+            </div>
           </div>
         </section>
 
@@ -1939,6 +1944,122 @@ ${p.full_name}`
       renderCreateDetails();
     }
 
+    function renderCreateDetailsSide() {
+      const side = document.getElementById("create-details-side");
+      if (!side) return;
+      const d = ui.kit.details;
+      const p = store.profile;
+      const activeEntries = p.entries.filter((e) => !e.archived);
+      const totalHighlights = activeEntries.reduce((sum, e) => sum + e.highlights.length, 0);
+
+      const haystack = `${d.company || ""} ${d.role || ""} ${d.jd_text || ""}`.toLowerCase();
+      const jdLen = (d.jd_text || "").trim().length;
+      const jdWords = jdLen > 0 ? (d.jd_text || "").trim().split(/\s+/).length : 0;
+
+      // Detect matching Profile tags in the JD/role/company text
+      const tagMatches = p.tags.map((tg) => {
+        const tokens = [
+          tg.slug.toLowerCase(),
+          ...tg.label.toLowerCase().split(/\s+/).filter((w) => w.length > 3)
+        ];
+        const matched = jdLen > 0 && tokens.some((tok) => haystack.includes(tok));
+        return { tag: tg, matched };
+      });
+      const matchedTagCount = tagMatches.filter((t) => t.matched).length;
+
+      // Also detect matching skills for extra signal
+      const matchedSkills = p.skills.filter((sk) => {
+        const firstTok = sk.name.toLowerCase().split(/[\s/]+/)[0];
+        return firstTok.length > 1 && haystack.includes(firstTok);
+      });
+
+      const hasCompany = (d.company || "").trim().length > 0;
+      const hasRole = (d.role || "").trim().length > 0;
+      const jdState = jdLen >= 60 ? "is-ok" : (jdLen > 0 ? "is-warn" : "is-pending");
+      const vaultReady = activeEntries.length > 0 && totalHighlights > 0;
+      const readyCount = [hasCompany, hasRole, jdLen >= 60, vaultReady].filter(Boolean).length;
+
+      let urlHost = "";
+      if ((d.source_url || "").trim()) {
+        try {
+          const parsed = new URL(d.source_url.startsWith("http") ? d.source_url : "https://" + d.source_url);
+          urlHost = parsed.hostname.replace(/^www\./, "");
+        } catch (_) {
+          urlHost = d.source_url.trim();
+        }
+      }
+
+      const tagPillsHtml = tagMatches.map(({ tag, matched }) =>
+        `<span class="supporting-tag-pill ${matched ? "matched" : ""}">${matched ? "✓ " : ""}${escapeHtml(tag.label)}</span>`
+      ).join("");
+
+      side.innerHTML = `
+        <div class="supporting-card">
+          <div class="supporting-header">
+            <div>
+              <div class="supporting-eyebrow">Kit Brief &amp; Vault Match</div>
+              <h3 class="supporting-title">${hasCompany ? escapeHtml(d.company.trim()) : "Untitled Target Role"}</h3>
+              <p class="supporting-subtitle">${hasRole ? escapeHtml(d.role.trim()) : "Enter a company & role or pick an AI preset on the left."}</p>
+            </div>
+            <span class="badge ${readyCount === 4 ? "final" : "badge-kind"}">${readyCount}/4 Ready</span>
+          </div>
+
+          ${urlHost ? `
+            <div class="supporting-kv-row">
+              <span class="supporting-kv-key">Posting Host</span>
+              <a class="mini-cv-link-pill" href="${escapeHtml(d.source_url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(urlHost)} ↗</a>
+            </div>
+          ` : ""}
+
+          <div class="supporting-divider"></div>
+
+          <div>
+            <div class="supporting-section-label">Matching Profile Tags (${matchedTagCount}/${p.tags.length})</div>
+            <div class="supporting-tags-wrap">${tagPillsHtml || `<span class="text-muted font-xs">No tags in Profile yet.</span>`}</div>
+            ${matchedSkills.length > 0 ? `
+              <p class="form-hint" style="margin-top: 8px;">Skill overlap: <strong>${escapeHtml(matchedSkills.slice(0, 4).map((s) => s.name).join(", "))}</strong>${matchedSkills.length > 4 ? ` +${matchedSkills.length - 4} more` : ""}</p>
+            ` : ""}
+          </div>
+
+          <div class="supporting-divider"></div>
+
+          <div>
+            <div class="supporting-section-label">Readiness Checklist</div>
+            <div class="supporting-checklist">
+              <div class="supporting-check-item ${hasCompany ? "is-ok" : "is-pending"}">
+                <div class="supporting-check-left">
+                  <span class="supporting-check-icon">${hasCompany ? "✓" : "•"}</span>
+                  <span class="supporting-check-label">Target company</span>
+                </div>
+                <span class="supporting-check-detail">${hasCompany ? "Set" : "Required"}</span>
+              </div>
+              <div class="supporting-check-item ${hasRole ? "is-ok" : "is-pending"}">
+                <div class="supporting-check-left">
+                  <span class="supporting-check-icon">${hasRole ? "✓" : "•"}</span>
+                  <span class="supporting-check-label">Role / title</span>
+                </div>
+                <span class="supporting-check-detail">${hasRole ? "Set" : "Required"}</span>
+              </div>
+              <div class="supporting-check-item ${jdState}">
+                <div class="supporting-check-left">
+                  <span class="supporting-check-icon">${jdState === "is-ok" ? "✓" : (jdState === "is-warn" ? "!" : "•")}</span>
+                  <span class="supporting-check-label">Job description</span>
+                </div>
+                <span class="supporting-check-detail">${jdLen > 0 ? `${jdWords}w · ${jdLen}c` : "Empty"}</span>
+              </div>
+              <div class="supporting-check-item ${vaultReady ? "is-ok" : "is-warn"}">
+                <div class="supporting-check-left">
+                  <span class="supporting-check-icon">${vaultReady ? "✓" : "!"}</span>
+                  <span class="supporting-check-label">Profile vault ready</span>
+                </div>
+                <span class="supporting-check-detail">${activeEntries.length}e · ${totalHighlights}hl</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
     function renderCreateDetails() {
       const container = document.getElementById("create-details-panel");
       if (!container) return;
@@ -1950,77 +2071,85 @@ ${p.full_name}`
       ).join("");
 
       container.innerHTML = `
-        <div class="card kit-details-card">
-          <div class="kit-card-body">
-            <div class="card-header-flex" style="margin-bottom: 14px;">
-              <div>
-                <h3 class="card-title">Application Details</h3>
-                <p class="card-subtitle" style="margin-bottom: 0;">Start with a job posting URL, paste the description, or describe the role in the AI bar below.</p>
+        <div class="workspace-split">
+          <div class="workspace-main">
+            <div class="card kit-details-card">
+              <div class="kit-card-body">
+                <div class="card-header-flex" style="margin-bottom: 14px;">
+                  <div>
+                    <h3 class="card-title">Application Details</h3>
+                    <p class="card-subtitle" style="margin-bottom: 0;">Start with a job posting URL, paste the description, or describe the role in the AI bar below.</p>
+                  </div>
+                </div>
+
+                <div class="form-row-2col">
+                  <div class="form-group">
+                    <label>Company *</label>
+                    <input type="text" class="input-field" id="kit-company" value="${escapeHtml(d.company)}" placeholder="e.g. Stripe" ${ui.kit.selecting ? "disabled" : ""} />
+                  </div>
+                  <div class="form-group">
+                    <label>Role / Title *</label>
+                    <input type="text" class="input-field" id="kit-role" value="${escapeHtml(d.role)}" placeholder="e.g. Staff Systems Engineer" ${ui.kit.selecting ? "disabled" : ""} />
+                  </div>
+                </div>
+
+                <div class="form-group">
+                  <label>Posting URL</label>
+                  <div class="url-fetch-row">
+                    <input type="url" class="input-field" id="kit-url" value="${escapeHtml(d.source_url)}" placeholder="https://company.com/careers/role" ${ui.kit.selecting ? "disabled" : ""} />
+                    <button class="btn btn-secondary btn-sm" type="button" id="kit-fetch-btn" ${ui.kit.fetchBusy || ui.kit.selecting ? "disabled" : ""}>${ui.kit.fetchBusy ? "Fetching…" : "Fetch"}</button>
+                  </div>
+                  <span class="form-hint">${store.settings.use_jina ? "Simulated Jina Reader extraction enabled (Settings → Intake)." : "Simulated local readability extraction (offline-safe)."}</span>
+                </div>
+
+                <div class="form-group">
+                  <label>Job Description *</label>
+                  <textarea class="textarea-field" id="kit-jd" rows="6" placeholder="Paste the job description or click Fetch above…" ${ui.kit.selecting ? "disabled" : ""}>${escapeHtml(d.jd_text)}</textarea>
+                </div>
+              </div>
+
+              <div class="kit-ai-bar">
+                <div class="kit-ai-bar-row">
+                  <span class="kit-ai-badge">AI · ${escapeHtml(driver.shortLabel)}</span>
+                  <input type="text" class="kit-ai-input" id="kit-details-ai-input" value="${escapeHtml(ui.kit.detailsAiInput)}" placeholder="Or describe the role / paste a rough note and watch the fields fill in…" ${ui.kit.detailsAiBusy || ui.kit.selecting ? "disabled" : ""} />
+                  <button class="btn btn-secondary btn-sm" type="button" id="kit-details-ai-btn" ${ui.kit.detailsAiBusy || ui.kit.selecting ? "disabled" : ""}>${ui.kit.detailsAiBusy ? "Filling…" : "Fill Details"}</button>
+                </div>
+                <div class="kit-ai-chips">
+                  <span class="kit-ai-chips-label">Try:</span>
+                  ${chipsHtml}
+                </div>
+                ${ui.kit.detailsAiStatus ? `<div class="kit-ai-status">✓ ${escapeHtml(ui.kit.detailsAiStatus)}</div>` : ""}
               </div>
             </div>
 
-            <div class="form-row-2col">
-              <div class="form-group">
-                <label>Company *</label>
-                <input type="text" class="input-field" id="kit-company" value="${escapeHtml(d.company)}" placeholder="e.g. Stripe" ${ui.kit.selecting ? "disabled" : ""} />
+            ${ui.kit.selecting ? `
+              <div class="kit-selection-progress">
+                <div class="kit-selection-progress-left">
+                  <span class="thinking-dots"><span></span><span></span><span></span></span>
+                  <span>${escapeHtml(ui.kit.selectingMsg)}</span>
+                </div>
+                <button class="btn btn-danger btn-xs" type="button" id="kit-cancel-select-btn">Cancel</button>
               </div>
-              <div class="form-group">
-                <label>Role / Title *</label>
-                <input type="text" class="input-field" id="kit-role" value="${escapeHtml(d.role)}" placeholder="e.g. Staff Systems Engineer" ${ui.kit.selecting ? "disabled" : ""} />
+            ` : ""}
+
+            <div class="kit-footer-actions">
+              <span class="form-hint">Your vault highlights stay verbatim (INV-2) — next you'll review and curate before rendering.</span>
+              <div class="kit-footer-right">
+                <button class="btn btn-primary" type="button" id="kit-continue-content-btn" ${ui.kit.selecting ? "disabled" : ""}>${ui.kit.selecting ? "Curating…" : "Continue to Content →"}</button>
               </div>
             </div>
-
-            <div class="form-group">
-              <label>Posting URL</label>
-              <div class="url-fetch-row">
-                <input type="url" class="input-field" id="kit-url" value="${escapeHtml(d.source_url)}" placeholder="https://company.com/careers/role" ${ui.kit.selecting ? "disabled" : ""} />
-                <button class="btn btn-secondary btn-sm" type="button" id="kit-fetch-btn" ${ui.kit.fetchBusy || ui.kit.selecting ? "disabled" : ""}>${ui.kit.fetchBusy ? "Fetching…" : "Fetch"}</button>
-              </div>
-              <span class="form-hint">${store.settings.use_jina ? "Simulated Jina Reader extraction enabled (Settings → Intake)." : "Simulated local readability extraction (offline-safe)."}</span>
-            </div>
-
-            <div class="form-group">
-              <label>Job Description *</label>
-              <textarea class="textarea-field" id="kit-jd" rows="6" placeholder="Paste the job description or click Fetch above…" ${ui.kit.selecting ? "disabled" : ""}>${escapeHtml(d.jd_text)}</textarea>
-            </div>
           </div>
 
-          <div class="kit-ai-bar">
-            <div class="kit-ai-bar-row">
-              <span class="kit-ai-badge">AI · ${escapeHtml(driver.shortLabel)}</span>
-              <input type="text" class="kit-ai-input" id="kit-details-ai-input" value="${escapeHtml(ui.kit.detailsAiInput)}" placeholder="Or describe the role / paste a rough note and watch the fields fill in…" ${ui.kit.detailsAiBusy || ui.kit.selecting ? "disabled" : ""} />
-              <button class="btn btn-secondary btn-sm" type="button" id="kit-details-ai-btn" ${ui.kit.detailsAiBusy || ui.kit.selecting ? "disabled" : ""}>${ui.kit.detailsAiBusy ? "Filling…" : "Fill Details"}</button>
-            </div>
-            <div class="kit-ai-chips">
-              <span class="kit-ai-chips-label">Try:</span>
-              ${chipsHtml}
-            </div>
-            ${ui.kit.detailsAiStatus ? `<div class="kit-ai-status">✓ ${escapeHtml(ui.kit.detailsAiStatus)}</div>` : ""}
-          </div>
-        </div>
-
-        ${ui.kit.selecting ? `
-          <div class="kit-selection-progress">
-            <div class="kit-selection-progress-left">
-              <span class="thinking-dots"><span></span><span></span><span></span></span>
-              <span>${escapeHtml(ui.kit.selectingMsg)}</span>
-            </div>
-            <button class="btn btn-danger btn-xs" type="button" id="kit-cancel-select-btn">Cancel</button>
-          </div>
-        ` : ""}
-
-        <div class="kit-footer-actions">
-          <span class="form-hint">Your vault highlights stay verbatim (INV-2) — next you'll review and curate before rendering.</span>
-          <div class="kit-footer-right">
-            <button class="btn btn-primary" type="button" id="kit-continue-content-btn" ${ui.kit.selecting ? "disabled" : ""}>${ui.kit.selecting ? "Curating…" : "Continue to Content →"}</button>
-          </div>
+          <aside class="workspace-side" id="create-details-side" aria-label="Kit Brief & Vault Match"></aside>
         </div>
       `;
 
-      document.getElementById("kit-company").addEventListener("input", (e) => { ui.kit.details.company = e.target.value; });
-      document.getElementById("kit-role").addEventListener("input", (e) => { ui.kit.details.role = e.target.value; });
-      document.getElementById("kit-url").addEventListener("input", (e) => { ui.kit.details.source_url = e.target.value; });
-      document.getElementById("kit-jd").addEventListener("input", (e) => { ui.kit.details.jd_text = e.target.value; });
+      renderCreateDetailsSide();
+
+      document.getElementById("kit-company").addEventListener("input", (e) => { ui.kit.details.company = e.target.value; renderCreateDetailsSide(); });
+      document.getElementById("kit-role").addEventListener("input", (e) => { ui.kit.details.role = e.target.value; renderCreateDetailsSide(); });
+      document.getElementById("kit-url").addEventListener("input", (e) => { ui.kit.details.source_url = e.target.value; renderCreateDetailsSide(); });
+      document.getElementById("kit-jd").addEventListener("input", (e) => { ui.kit.details.jd_text = e.target.value; renderCreateDetailsSide(); });
 
       document.getElementById("kit-fetch-btn").addEventListener("click", () => {
         if (ui.kit.fetchBusy) return;
@@ -2162,6 +2291,45 @@ ${p.full_name}`
       }, 520);
     }
 
+    function renderCreateContentSide() {
+      const side = document.getElementById("create-content-side");
+      if (!side || !ui.kit.content) return;
+      const c = ui.kit.content;
+      const stats = computeSelectedStats(c);
+      const tpl = getTemplateById(ui.kit.templateId);
+
+      side.innerHTML = `
+        <div class="supporting-card">
+          <div class="supporting-header">
+            <div>
+              <div class="supporting-eyebrow">Live Mini CV Preview</div>
+              <h3 class="supporting-title">${escapeHtml(tpl ? tpl.name : "classic-editorial")}</h3>
+              <p class="supporting-subtitle">${stats.entryCount} ${stats.entryCount === 1 ? "entry" : "entries"} · ${stats.highlightCount} ${stats.highlightCount === 1 ? "bullet" : "bullets"} · ${stats.skillCount} skills</p>
+            </div>
+            <span class="badge badge-kind">${tpl ? tpl.page_target : 1}p target</span>
+          </div>
+
+          <div class="mini-cv-preview-frame">
+            ${renderMockCvSheet(tpl, c)}
+          </div>
+
+          <div class="supporting-actions-row">
+            <button class="btn btn-primary btn-xs" type="button" id="side-approve-preview-btn">Approve &amp; Full Preview →</button>
+          </div>
+        </div>
+      `;
+
+      const sideApproveBtn = document.getElementById("side-approve-preview-btn");
+      if (sideApproveBtn) {
+        sideApproveBtn.addEventListener("click", () => {
+          ui.kit.maxReachedStep = 3;
+          ensureKitArtifact(true);
+          renderApplications();
+          setCreateMode("review");
+        });
+      }
+    }
+
     function renderCreateContent() {
       const container = document.getElementById("create-content-panel");
       if (!container) return;
@@ -2251,76 +2419,87 @@ ${p.full_name}`
       ).join("");
 
       container.innerHTML = `
-        <div class="kit-content-stack">
-          <div class="card">
-            <div class="card-header-flex">
-              <div>
-                <h3 class="card-title">Tailored Summary</h3>
-                <p class="card-subtitle" style="margin-bottom: 0;">Edit directly — your changes appear immediately in Step 3's rendered CV.</p>
+        <div class="workspace-split">
+          <div class="workspace-main">
+            <div class="kit-content-stack">
+              <div class="card">
+                <div class="card-header-flex">
+                  <div>
+                    <h3 class="card-title">Tailored Summary</h3>
+                    <p class="card-subtitle" style="margin-bottom: 0;">Edit directly — your changes appear immediately in the live preview.</p>
+                  </div>
+                  <span class="badge badge-kind" id="kit-summary-chars">${c.summary.length} chars</span>
+                </div>
+                <textarea class="textarea-field" id="kit-summary-input" rows="3">${escapeHtml(c.summary)}</textarea>
               </div>
-              <span class="badge badge-kind">${c.summary.length} chars</span>
-            </div>
-            <textarea class="textarea-field" id="kit-summary-input" rows="3">${escapeHtml(c.summary)}</textarea>
-          </div>
 
-          <div class="card">
-            <div class="card-header-flex">
-              <div>
-                <h3 class="card-title">Selected Experience &amp; Verbatim Highlights</h3>
-                <p class="card-subtitle" style="margin-bottom: 0;">Toggle or reorder stored Profile highlights. Highlights are never reworded (INV-2).</p>
+              <div class="card">
+                <div class="card-header-flex">
+                  <div>
+                    <h3 class="card-title">Selected Experience &amp; Verbatim Highlights</h3>
+                    <p class="card-subtitle" style="margin-bottom: 0;">Toggle or reorder stored Profile highlights. Highlights are never reworded (INV-2).</p>
+                  </div>
+                  <span class="badge badge-kind">${stats.entryCount} ${stats.entryCount === 1 ? "entry" : "entries"} · ${stats.highlightCount} ${stats.highlightCount === 1 ? "highlight" : "highlights"}</span>
+                </div>
+                <div class="kit-entry-list">${entriesHtml}</div>
               </div>
-              <span class="badge badge-kind">${stats.entryCount} ${stats.entryCount === 1 ? "entry" : "entries"} · ${stats.highlightCount} ${stats.highlightCount === 1 ? "highlight" : "highlights"}</span>
-            </div>
-            <div class="kit-entry-list">${entriesHtml}</div>
-          </div>
 
-          <div class="card">
-            <div class="card-header-flex">
-              <div>
-                <h3 class="card-title">Selected Skills</h3>
-                <p class="card-subtitle" style="margin-bottom: 0;">Click pills to toggle Profile skills included on this CV.</p>
+              <div class="card">
+                <div class="card-header-flex">
+                  <div>
+                    <h3 class="card-title">Selected Skills</h3>
+                    <p class="card-subtitle" style="margin-bottom: 0;">Click pills to toggle Profile skills included on this CV.</p>
+                  </div>
+                  <span class="badge badge-kind">${stats.skillCount} of ${store.profile.skills.length} selected</span>
+                </div>
+                <div class="kit-skills-toggle-grid">${skillsHtml}</div>
               </div>
-              <span class="badge badge-kind">${stats.skillCount} of ${store.profile.skills.length} selected</span>
+
+              <div class="card">
+                <h3 class="card-title">Outreach Email Draft</h3>
+                <div class="form-group">
+                  <label>Subject</label>
+                  <input type="text" class="input-field" id="kit-email-subject" value="${escapeHtml(c.email_subject)}" />
+                </div>
+                <div class="form-group">
+                  <label>Body</label>
+                  <textarea class="textarea-field" id="kit-email-body" rows="6">${escapeHtml(c.email_body)}</textarea>
+                </div>
+              </div>
+
+              <div class="kit-ai-bar kit-ai-bar-standalone">
+                <div class="kit-ai-bar-row">
+                  <span class="kit-ai-badge">AI · ${escapeHtml(driver.shortLabel)}</span>
+                  <input type="text" class="kit-ai-input" id="kit-content-ai-input" value="${escapeHtml(ui.kit.contentAiInput)}" placeholder="Ask AI to adjust this selection (e.g. 'focus more on Rust, shorten email')…" ${ui.kit.contentAiBusy ? "disabled" : ""} />
+                  <button class="btn btn-secondary btn-sm" type="button" id="kit-content-ai-btn" ${ui.kit.contentAiBusy ? "disabled" : ""}>${ui.kit.contentAiBusy ? "Applying…" : "Apply"}</button>
+                </div>
+                <div class="kit-ai-chips">
+                  <span class="kit-ai-chips-label">Quick tweaks:</span>
+                  ${aiChipsHtml}
+                </div>
+                ${ui.kit.contentAiStatus ? `<div class="kit-ai-status">✓ ${escapeHtml(ui.kit.contentAiStatus)}</div>` : ""}
+              </div>
+
+              <div class="kit-footer-actions">
+                <button class="btn btn-secondary" type="button" id="kit-back-details-btn">← Back to Details</button>
+                <div class="kit-footer-right">
+                  <button class="btn btn-primary" type="button" id="kit-approve-preview-btn">Approve &amp; Preview →</button>
+                </div>
+              </div>
             </div>
-            <div class="kit-skills-toggle-grid">${skillsHtml}</div>
           </div>
 
-          <div class="card">
-            <h3 class="card-title">Outreach Email Draft</h3>
-            <div class="form-group">
-              <label>Subject</label>
-              <input type="text" class="input-field" id="kit-email-subject" value="${escapeHtml(c.email_subject)}" />
-            </div>
-            <div class="form-group">
-              <label>Body</label>
-              <textarea class="textarea-field" id="kit-email-body" rows="6">${escapeHtml(c.email_body)}</textarea>
-            </div>
-          </div>
-
-          <div class="kit-ai-bar kit-ai-bar-standalone">
-            <div class="kit-ai-bar-row">
-              <span class="kit-ai-badge">AI · ${escapeHtml(driver.shortLabel)}</span>
-              <input type="text" class="kit-ai-input" id="kit-content-ai-input" value="${escapeHtml(ui.kit.contentAiInput)}" placeholder="Ask AI to adjust this selection (e.g. 'focus more on Rust, shorten email')…" ${ui.kit.contentAiBusy ? "disabled" : ""} />
-              <button class="btn btn-secondary btn-sm" type="button" id="kit-content-ai-btn" ${ui.kit.contentAiBusy ? "disabled" : ""}>${ui.kit.contentAiBusy ? "Applying…" : "Apply"}</button>
-            </div>
-            <div class="kit-ai-chips">
-              <span class="kit-ai-chips-label">Quick tweaks:</span>
-              ${aiChipsHtml}
-            </div>
-            ${ui.kit.contentAiStatus ? `<div class="kit-ai-status">✓ ${escapeHtml(ui.kit.contentAiStatus)}</div>` : ""}
-          </div>
-
-          <div class="kit-footer-actions">
-            <button class="btn btn-secondary" type="button" id="kit-back-details-btn">← Back to Details</button>
-            <div class="kit-footer-right">
-              <button class="btn btn-primary" type="button" id="kit-approve-preview-btn">Approve &amp; Preview →</button>
-            </div>
-          </div>
+          <aside class="workspace-side" id="create-content-side" aria-label="Live Mini CV Preview"></aside>
         </div>
       `;
 
+      renderCreateContentSide();
+
       document.getElementById("kit-summary-input").addEventListener("input", (e) => {
         c.summary = e.target.value;
+        const charsEl = document.getElementById("kit-summary-chars");
+        if (charsEl) charsEl.textContent = `${c.summary.length} chars`;
+        renderCreateContentSide();
       });
       document.getElementById("kit-email-subject").addEventListener("input", (e) => {
         c.email_subject = e.target.value;
@@ -2993,6 +3172,21 @@ ${p.full_name}`
         </div>
       `;
 
+      ["prof-full-name", "prof-email", "prof-phone", "prof-location", "prof-headline"].forEach((fid) => {
+        const el = document.getElementById(fid);
+        if (el) {
+          el.addEventListener("input", () => {
+            renderProfileSupportingPane({
+              full_name: document.getElementById("prof-full-name").value,
+              email: document.getElementById("prof-email").value,
+              phone: document.getElementById("prof-phone").value,
+              location: document.getElementById("prof-location").value,
+              headline: document.getElementById("prof-headline").value
+            });
+          });
+        }
+      });
+
       document.getElementById("prof-save-btn").addEventListener("click", () => {
         const name = document.getElementById("prof-full-name").value.trim();
         const email = document.getElementById("prof-email").value.trim();
@@ -3008,6 +3202,7 @@ ${p.full_name}`
         ui.profileSaveBanner = "Profile saved — CV previews updated live.";
         showToast("Profile updated.", "success");
         renderProfileBasic();
+        renderProfileSupportingPane();
         renderCreateReview();
       });
 
@@ -3022,6 +3217,7 @@ ${p.full_name}`
         p.links.push({ id: nextId("lnk"), label, url });
         showToast(`Added link "${label}".`, "success");
         renderProfileBasic();
+        renderProfileSupportingPane();
         renderCreateReview();
       });
 
@@ -3030,6 +3226,7 @@ ${p.full_name}`
           const lid = btn.dataset.removeLink;
           p.links = p.links.filter((l) => l.id !== lid);
           renderProfileBasic();
+          renderProfileSupportingPane();
           renderCreateReview();
         });
       });
@@ -3212,6 +3409,7 @@ ${p.full_name}`
             showToast(`Updated entry "${title}".`, "success");
           }
           renderProfileEntries();
+          renderProfileSupportingPane();
           renderCreateReview();
         });
       }
@@ -3240,6 +3438,7 @@ ${p.full_name}`
             entry.archived = !entry.archived;
             showToast(entry.archived ? `Archived "${entry.title}".` : `Restored "${entry.title}".`, "info");
             renderProfileEntries();
+            renderProfileSupportingPane();
             renderCreateReview();
           }
         });
@@ -3255,6 +3454,7 @@ ${p.full_name}`
           if (entry) {
             entry.highlights.push({ id: nextId("hl"), body: text });
             renderProfileEntries();
+            renderProfileSupportingPane();
             renderCreateReview();
           }
         });
@@ -3271,6 +3471,7 @@ ${p.full_name}`
           const [moved] = entry.highlights.splice(idx, 1);
           entry.highlights.splice(next, 0, moved);
           renderProfileEntries();
+          renderProfileSupportingPane();
           renderCreateReview();
         });
       });
@@ -3281,6 +3482,7 @@ ${p.full_name}`
           if (!entry) return;
           entry.highlights = entry.highlights.filter((h) => h.id !== btn.dataset.hlDel);
           renderProfileEntries();
+          renderProfileSupportingPane();
           renderCreateReview();
         });
       });
@@ -3322,6 +3524,7 @@ ${p.full_name}`
         if (!name) return;
         store.profile.skills.push({ id: nextId("sk"), name, category: category || "Core" });
         renderProfileSkills();
+        renderProfileSupportingPane();
         renderCreateReview();
       });
 
@@ -3329,6 +3532,7 @@ ${p.full_name}`
         btn.addEventListener("click", () => {
           store.profile.skills = store.profile.skills.filter((s) => s.id !== btn.dataset.delSkill);
           renderProfileSkills();
+          renderProfileSupportingPane();
           renderCreateReview();
         });
       });
@@ -3371,12 +3575,14 @@ ${p.full_name}`
         if (!label) return;
         store.profile.tags.push({ id: nextId("tg"), label, slug: slugify(rawSlug || label) });
         renderProfileTags();
+        renderProfileSupportingPane();
       });
 
       container.querySelectorAll("[data-del-tag]").forEach((btn) => {
         btn.addEventListener("click", () => {
           store.profile.tags = store.profile.tags.filter((t) => t.id !== btn.dataset.delTag);
           renderProfileTags();
+          renderProfileSupportingPane();
         });
       });
     }
@@ -3500,12 +3706,102 @@ ${p.full_name}`
       }
     }
 
+    function renderProfileSupportingPane(liveOverride = null) {
+      const side = document.getElementById("profile-supporting-pane");
+      if (!side) return;
+      const p = store.profile;
+      const snap = {
+        full_name: liveOverride ? liveOverride.full_name : p.full_name,
+        email: liveOverride ? liveOverride.email : p.email,
+        phone: liveOverride ? liveOverride.phone : p.phone,
+        location: liveOverride ? liveOverride.location : p.location,
+        headline: liveOverride ? liveOverride.headline : p.headline
+      };
+
+      const activeEntries = p.entries.filter((e) => !e.archived);
+      const totalHighlights = activeEntries.reduce((sum, e) => sum + e.highlights.length, 0);
+      const isHealthy = Boolean((snap.full_name || "").trim() && (snap.email || "").trim() && activeEntries.length > 0 && totalHighlights > 0);
+
+      const linksHtml = p.links.map((lnk) =>
+        `<a class="mini-cv-link-pill" href="${escapeHtml(lnk.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(lnk.label)} ↗</a>`
+      ).join("");
+
+      const subtabs = [
+        { id: "profile", label: "Basic Info" },
+        { id: "entries", label: "Entries" },
+        { id: "skills", label: "Skills" },
+        { id: "tags", label: "Tags" },
+        { id: "autofill", label: "Auto-Fill" }
+      ];
+
+      const jumpBtnsHtml = subtabs.map((st) => `
+        <button class="supporting-jump-btn ${ui.currentProfileSubtab === st.id ? "active" : ""}" type="button" data-profile-jump="${st.id}">${st.label}</button>
+      `).join("");
+
+      side.innerHTML = `
+        <div class="supporting-card">
+          <div class="supporting-header">
+            <div>
+              <div class="supporting-eyebrow">Live Profile Snapshot</div>
+              <h3 class="supporting-title">Vault Health &amp; Header</h3>
+            </div>
+            <span class="badge ${isHealthy ? "final" : "draft"}">${isHealthy ? "Vault Ready" : "Incomplete"}</span>
+          </div>
+
+          <div class="mini-cv-header-box">
+            <div class="mini-cv-name">${escapeHtml((snap.full_name || "").trim() || "Your Name")}</div>
+            ${(snap.headline || "").trim() ? `<div class="mini-cv-headline">${escapeHtml(snap.headline.trim())}</div>` : ""}
+            <div class="mini-cv-meta">
+              ${(snap.location || "").trim() ? `<span>${escapeHtml(snap.location.trim())}</span>` : ""}
+              ${(snap.email || "").trim() ? `<span>${escapeHtml(snap.email.trim())}</span>` : ""}
+              ${(snap.phone || "").trim() ? `<span>${escapeHtml(snap.phone.trim())}</span>` : ""}
+            </div>
+            ${linksHtml ? `<div class="mini-cv-links">${linksHtml}</div>` : ""}
+          </div>
+
+          <div>
+            <div class="supporting-section-label">Career Vault Totals</div>
+            <div class="supporting-stats-grid cols-4">
+              <button class="supporting-stat-pill" type="button" data-profile-jump="entries">
+                <span class="supporting-stat-value">${activeEntries.length}</span>
+                <span class="supporting-stat-label">Entries</span>
+              </button>
+              <button class="supporting-stat-pill" type="button" data-profile-jump="entries">
+                <span class="supporting-stat-value">${totalHighlights}</span>
+                <span class="supporting-stat-label">Bullets</span>
+              </button>
+              <button class="supporting-stat-pill" type="button" data-profile-jump="skills">
+                <span class="supporting-stat-value">${p.skills.length}</span>
+                <span class="supporting-stat-label">Skills</span>
+              </button>
+              <button class="supporting-stat-pill" type="button" data-profile-jump="tags">
+                <span class="supporting-stat-value">${p.tags.length}</span>
+                <span class="supporting-stat-label">Tags</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="supporting-divider"></div>
+
+          <div>
+            <div class="supporting-section-label">Quick Jump</div>
+            <div class="supporting-quick-jumps">${jumpBtnsHtml}</div>
+          </div>
+        </div>
+      `;
+
+      side.querySelectorAll("[data-profile-jump]").forEach((btn) => {
+        btn.addEventListener("click", () => setProfileSubtab(btn.dataset.profileJump));
+      });
+    }
+
     function renderProfile() {
       renderProfileBasic();
       renderProfileEntries();
       renderProfileSkills();
       renderProfileTags();
       renderProfileAutofill();
+      renderProfileSupportingPane();
     }
 
     // =========================================================================
@@ -3699,39 +3995,121 @@ ${p.full_name}`
         `<button class="starter-chip" type="button" data-starter="${escapeHtml(prompt)}" ${ui.chatThinking ? "disabled" : ""}>${escapeHtml(prompt)}</button>`
       ).join("");
 
+      const activeEntriesCount = store.profile.entries.filter((e) => !e.archived).length;
+      const totalHighlightsCount = store.profile.entries
+        .filter((e) => !e.archived)
+        .reduce((sum, e) => sum + e.highlights.length, 0);
+      const totalArtifactsCount = store.applications.reduce((sum, a) => sum + a.artifacts.length, 0);
+
+      const recentChanges = store.chatMessages
+        .filter((m) => m.role === "assistant" && m.updates && m.updates.length > 0)
+        .slice()
+        .reverse();
+
+      const recentFeedHtml = recentChanges.length === 0
+        ? `<p class="text-muted" style="font-size: 12.5px;">No MCP writes in this session yet. Try a starter prompt to add a highlight, log an application, or draft a CV.</p>`
+        : recentChanges.map((m) => `
+            <div class="supporting-feed-item">
+              <div class="supporting-feed-top">
+                <span class="font-mono font-xs text-muted">${escapeHtml(m.time)}</span>
+                <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                  ${m.actionAppId ? `<button class="chat-action-link" type="button" data-chat-review="${escapeHtml(m.actionAppId)}">Review →</button>` : ""}
+                  ${m.actionTab === "applications" ? `<button class="chat-action-link" type="button" data-chat-tab="applications">Applications →</button>` : ""}
+                  ${m.actionTab === "profile" ? `<button class="chat-action-link" type="button" data-chat-tab="profile">Profile →</button>` : ""}
+                </div>
+              </div>
+              <div style="display: flex; flex-wrap: wrap; gap: 5px;">
+                ${m.updates.map((u) => `<span class="chat-tool-pill">✓ ${escapeHtml(u)}</span>`).join("")}
+              </div>
+            </div>
+          `).join("");
+
       container.innerHTML = `
-        <div class="chat-screen-view">
-          <div class="card chat-header-bar">
-            <div class="chat-header-left">
-              <h3 class="card-title">Chat</h3>
-              <span class="badge badge-kind">${escapeHtml(driver.badge)}</span>
-              <span class="chat-mode-hint">MCP profile &amp; tracker writes enabled</span>
-            </div>
-            <div class="chat-header-actions">
-              <button class="btn btn-secondary btn-sm" type="button" id="reset-chat-btn">New Chat</button>
-            </div>
-          </div>
+        <div class="workspace-split">
+          <div class="workspace-main">
+            <div class="chat-screen-view">
+              <div class="card chat-header-bar">
+                <div class="chat-header-left">
+                  <h3 class="card-title">Chat</h3>
+                  <span class="badge badge-kind">${escapeHtml(driver.badge)}</span>
+                  <span class="chat-mode-hint">MCP profile &amp; tracker writes enabled</span>
+                </div>
+                <div class="chat-header-actions">
+                  <button class="btn btn-secondary btn-sm" type="button" id="reset-chat-btn">New Chat</button>
+                </div>
+              </div>
 
-          <div class="card chat-messages-pane">
-            <div class="chat-messages-list" id="chat-messages-list">
-              ${messagesHtml || `<p class="text-muted" style="font-size: 13px;">Fresh session started. Pick a starter prompt below or type a message to update your Profile, log an Application, or generate a CV draft.</p>`}
-              ${thinkingHtml}
-            </div>
-          </div>
+              <div class="card chat-messages-pane">
+                <div class="chat-messages-list" id="chat-messages-list">
+                  ${messagesHtml || `<p class="text-muted" style="font-size: 13px;">Fresh session started. Pick a starter prompt below or type a message to update your Profile, log an Application, or generate a CV draft.</p>`}
+                  ${thinkingHtml}
+                </div>
+              </div>
 
-          <div class="card chat-composer">
-            <div class="chat-starters-bar">${startersHtml}</div>
-            <textarea class="input-field chat-composer-input" id="chat-input" rows="3" placeholder="Tell Quire about a role, project, skill, job application, or ask for a CV draft..." ${ui.chatThinking ? "disabled" : ""}></textarea>
-            <div class="chat-composer-actions">
-              <span class="form-hint">Session-scoped history · replies mutate your live in-memory Profile &amp; Applications.</span>
-              <div class="chat-composer-buttons">
-                ${ui.chatThinking
-                  ? `<button class="btn btn-danger" type="button" id="chat-composer-cancel-btn">Cancel</button>`
-                  : `<button class="btn btn-primary" type="button" id="chat-send-btn">Send</button>`
-                }
+              <div class="card chat-composer">
+                <div class="chat-starters-bar">${startersHtml}</div>
+                <textarea class="input-field chat-composer-input" id="chat-input" rows="3" placeholder="Tell Quire about a role, project, skill, job application, or ask for a CV draft..." ${ui.chatThinking ? "disabled" : ""}></textarea>
+                <div class="chat-composer-actions">
+                  <span class="form-hint">Session-scoped history · replies mutate your live in-memory Profile &amp; Applications.</span>
+                  <div class="chat-composer-buttons">
+                    ${ui.chatThinking
+                      ? `<button class="btn btn-danger" type="button" id="chat-composer-cancel-btn">Cancel</button>`
+                      : `<button class="btn btn-primary" type="button" id="chat-send-btn">Send</button>`
+                    }
+                  </div>
+                </div>
               </div>
             </div>
           </div>
+
+          <aside class="workspace-side" id="chat-supporting-pane" aria-label="Live Context & Recent Changes">
+            <div class="supporting-card">
+              <div class="supporting-header">
+                <div>
+                  <div class="supporting-eyebrow">Live Workspace Context</div>
+                  <h3 class="supporting-title">Vault &amp; Recent Changes</h3>
+                </div>
+                <span class="badge badge-kind">${escapeHtml(driver.shortLabel)}</span>
+              </div>
+
+              <div class="supporting-stats-grid">
+                <button class="supporting-stat-pill" type="button" data-chat-tab="profile">
+                  <span class="supporting-stat-value">${activeEntriesCount}e · ${totalHighlightsCount}hl</span>
+                  <span class="supporting-stat-label">Profile Vault</span>
+                </button>
+                <button class="supporting-stat-pill" type="button" data-chat-tab="profile">
+                  <span class="supporting-stat-value">${store.profile.skills.length}</span>
+                  <span class="supporting-stat-label">Skills</span>
+                </button>
+                <button class="supporting-stat-pill" type="button" data-chat-tab="applications">
+                  <span class="supporting-stat-value">${store.applications.length}</span>
+                  <span class="supporting-stat-label">Applications</span>
+                </button>
+                <button class="supporting-stat-pill" type="button" data-chat-tab="create">
+                  <span class="supporting-stat-value">${totalArtifactsCount}</span>
+                  <span class="supporting-stat-label">CV Artifacts</span>
+                </button>
+              </div>
+
+              <div class="supporting-divider"></div>
+
+              <div>
+                <div class="supporting-section-label">Recent Assistant Changes (${recentChanges.length})</div>
+                <div class="supporting-feed-list">${recentFeedHtml}</div>
+              </div>
+
+              <div class="supporting-divider"></div>
+
+              <div>
+                <div class="supporting-section-label">Quick Jump</div>
+                <div class="supporting-quick-jumps">
+                  <button class="supporting-jump-btn" type="button" data-chat-tab="profile">Profile</button>
+                  <button class="supporting-jump-btn" type="button" data-chat-tab="applications">Applications</button>
+                  <button class="supporting-jump-btn" type="button" data-chat-tab="create">Create Kit</button>
+                </div>
+              </div>
+            </div>
+          </aside>
         </div>
       `;
 
@@ -3903,11 +4281,130 @@ ${p.full_name}`
       showStep1();
     }
 
+    function renderApplicationsDetailSide() {
+      const side = document.getElementById("applications-detail-side");
+      if (!side) return;
+      const app = getAppById(ui.selectedAppId);
+      if (!app) {
+        side.innerHTML = `
+          <div class="supporting-card">
+            <div class="supporting-eyebrow">Application Detail</div>
+            <h3 class="supporting-title">No Application Selected</h3>
+            <p class="supporting-subtitle">Click "+ Add Application" to log your first target role.</p>
+          </div>
+        `;
+        return;
+      }
+
+      ui.selectedAppId = app.id;
+      const latest = getLatestArtifact(app);
+      const statusOpts = APP_STATUSES.map((st) =>
+        `<option value="${st}" ${app.status === st ? "selected" : ""}>${st}</option>`
+      ).join("");
+
+      const artifactsHtml = app.artifacts.length === 0
+        ? `<p class="text-muted" style="font-size: 12.5px;">No drafts or final PDFs yet. Open in Create to curate highlights and render a tailored CV.</p>`
+        : app.artifacts.slice().reverse().map((ar) => {
+            const tpl = getTemplateById(ar.template_id);
+            return `
+              <div class="supporting-artifact-row">
+                <div class="supporting-artifact-meta">
+                  <div style="display: flex; align-items: center; gap: 8px;">
+                    <span class="badge ${escapeHtml(ar.state)}">${escapeHtml(ar.state)} v${ar.version}</span>
+                    <span class="font-mono font-xs text-muted">${ar.pages}p · ${escapeHtml(tpl ? tpl.name : "classic")}</span>
+                  </div>
+                  <span class="font-mono font-xs text-muted">${escapeHtml((ar.created_at || "").slice(0, 16).replace("T", " "))}</span>
+                </div>
+                <button class="btn btn-secondary btn-xs" type="button" data-side-art-rev="${escapeHtml(ar.id)}">Inspect</button>
+              </div>
+            `;
+          }).join("");
+
+      side.innerHTML = `
+        <div class="supporting-card">
+          <div class="supporting-header">
+            <div>
+              <div class="supporting-eyebrow">Selected Application</div>
+              <h3 class="supporting-title">${escapeHtml(app.company)}</h3>
+              <p class="supporting-subtitle">${escapeHtml(app.role)}</p>
+            </div>
+            <select class="status-select status-${escapeHtml(app.status)}" id="side-app-status" aria-label="Application status">
+              ${statusOpts}
+            </select>
+          </div>
+
+          <div class="supporting-kv-list">
+            <div class="supporting-kv-row">
+              <span class="supporting-kv-key">Created</span>
+              <span class="supporting-kv-val font-mono font-xs">${escapeHtml(app.created_at)}</span>
+            </div>
+            ${app.source_url ? `
+              <div class="supporting-kv-row">
+                <span class="supporting-kv-key">Posting URL</span>
+                <a class="mini-cv-link-pill" href="${escapeHtml(app.source_url)}" target="_blank" rel="noopener noreferrer">Open Posting ↗</a>
+              </div>
+            ` : ""}
+          </div>
+
+          <div class="supporting-divider"></div>
+
+          <div>
+            <div class="supporting-section-label">Job Description Excerpt</div>
+            <div class="supporting-jd-excerpt">${escapeHtml(app.jd_text || "No job description saved yet.")}</div>
+          </div>
+
+          <div class="supporting-divider"></div>
+
+          <div>
+            <div class="supporting-section-label">Linked Artifacts (${app.artifacts.length})</div>
+            <div class="supporting-artifact-list">${artifactsHtml}</div>
+          </div>
+
+          <div class="supporting-divider"></div>
+
+          <div class="supporting-actions-row">
+            <button class="btn btn-primary btn-sm" type="button" id="side-open-create-btn">Open in Create →</button>
+            <button class="btn btn-secondary btn-sm" type="button" id="side-review-draft-btn" ${latest ? "" : "disabled"}>Review Draft</button>
+          </div>
+        </div>
+      `;
+
+      const statusSel = document.getElementById("side-app-status");
+      if (statusSel) {
+        statusSel.addEventListener("change", () => {
+          app.status = statusSel.value;
+          statusSel.className = "status-select status-" + app.status;
+          showToast(`${app.company} status → ${app.status}`, "info", 2200);
+          populateResumeSelect();
+          renderApplications();
+        });
+      }
+
+      side.querySelectorAll("[data-side-art-rev]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          openCreateMode("review", app.id, btn.dataset.sideArtRev);
+        });
+      });
+
+      const openCreateBtn = document.getElementById("side-open-create-btn");
+      if (openCreateBtn) {
+        openCreateBtn.addEventListener("click", () => openCreateMode("content", app.id));
+      }
+
+      const reviewDraftBtn = document.getElementById("side-review-draft-btn");
+      if (reviewDraftBtn && latest) {
+        reviewDraftBtn.addEventListener("click", () => openCreateMode("review", app.id, latest.id));
+      }
+    }
+
     function renderApplications() {
       const container = document.getElementById("applications-screen-container");
+      const selectedApp = getAppById(ui.selectedAppId);
+      if (selectedApp) ui.selectedAppId = selectedApp.id;
 
       const rowsHtml = store.applications.map((app) => {
         const latest = getLatestArtifact(app);
+        const isSelected = app.id === ui.selectedAppId;
         const statusOpts = APP_STATUSES.map((st) =>
           `<option value="${st}" ${app.status === st ? "selected" : ""}>${st}</option>`
         ).join("");
@@ -3918,7 +4415,7 @@ ${p.full_name}`
         }
 
         return `
-          <tr>
+          <tr class="row-selectable ${isSelected ? "row-selected" : ""}" data-select-app="${escapeHtml(app.id)}">
             <td class="font-semibold">${escapeHtml(app.company)}</td>
             <td>
               <div class="role-cell">
@@ -3934,8 +4431,8 @@ ${p.full_name}`
             <td>${artifactBadge}</td>
             <td class="text-muted font-mono font-xs">${escapeHtml(app.created_at)}</td>
             <td class="text-right action-buttons-cell">
-              <button class="btn btn-secondary btn-xs" type="button" data-app-gen="${escapeHtml(app.id)}">Generate CV</button>
-              <button class="btn btn-secondary btn-xs" type="button" data-app-rev="${escapeHtml(app.id)}" ${latest ? "" : "disabled"}>Review Draft</button>
+              <button class="btn btn-secondary btn-xs" type="button" data-app-gen="${escapeHtml(app.id)}">Open in Create</button>
+              <button class="btn btn-secondary btn-xs" type="button" data-app-rev="${escapeHtml(app.id)}" ${latest ? "" : "disabled"}>Review</button>
             </td>
           </tr>
         `;
@@ -3946,30 +4443,49 @@ ${p.full_name}`
           <div class="apps-header-row">
             <div>
               <h3 class="screen-title">Applications (${store.applications.length})</h3>
-              <p class="screen-subtitle">Manage job applications, update statuses, and create tailored drafts.</p>
+              <p class="screen-subtitle">Click any row to inspect details, linked artifacts, and quick actions on the right.</p>
             </div>
             <button class="btn btn-primary" type="button" id="open-add-app-btn">+ Add Application</button>
           </div>
 
-          <div class="table-container">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Company</th>
-                  <th>Role</th>
-                  <th>Status</th>
-                  <th>Latest Artifact</th>
-                  <th>Created</th>
-                  <th class="text-right">Quick Actions</th>
-                </tr>
-              </thead>
-              <tbody>${rowsHtml}</tbody>
-            </table>
+          <div class="workspace-split">
+            <div class="workspace-main">
+              <div class="table-container">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Company</th>
+                      <th>Role</th>
+                      <th>Status</th>
+                      <th>Latest Artifact</th>
+                      <th>Created</th>
+                      <th class="text-right">Quick Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>${rowsHtml}</tbody>
+                </table>
+              </div>
+            </div>
+
+            <aside class="workspace-side" id="applications-detail-side" aria-label="Selected Application Detail"></aside>
           </div>
         </div>
       `;
 
+      renderApplicationsDetailSide();
+
       document.getElementById("open-add-app-btn").addEventListener("click", openAddApplicationModal);
+
+      container.querySelectorAll("[data-select-app]").forEach((row) => {
+        row.addEventListener("click", (e) => {
+          if (e.target.closest("select, button, a")) return;
+          ui.selectedAppId = row.dataset.selectApp;
+          container.querySelectorAll("[data-select-app]").forEach((r) => {
+            r.classList.toggle("row-selected", r.dataset.selectApp === ui.selectedAppId);
+          });
+          renderApplicationsDetailSide();
+        });
+      });
 
       container.querySelectorAll("[data-app-status]").forEach((sel) => {
         sel.addEventListener("change", () => {
@@ -3979,6 +4495,7 @@ ${p.full_name}`
           sel.className = "status-select status-" + sel.value;
           showToast(`${app.company} status → ${app.status}`, "info", 2200);
           populateResumeSelect();
+          if (ui.selectedAppId === app.id) renderApplicationsDetailSide();
         });
       });
 
@@ -3999,6 +4516,104 @@ ${p.full_name}`
     // SETTINGS SCREEN: Driver, Model, Timeout, Budget, Jina, Export Pattern
     // =========================================================================
 
+    function renderSettingsSide(liveOverride = null) {
+      const side = document.getElementById("settings-supporting-pane");
+      if (!side) return;
+      const s = store.settings;
+      const cur = {
+        driver: liveOverride ? liveOverride.driver : store.activeDriver,
+        model: liveOverride ? liveOverride.model : s.model,
+        cli_path: liveOverride ? liveOverride.cli_path : (store.activeDriver === "agy" ? s.agy_path : s.claude_path),
+        timeout_secs: liveOverride ? liveOverride.timeout_secs : s.timeout_secs,
+        max_budget_usd: liveOverride ? liveOverride.max_budget_usd : s.max_budget_usd,
+        use_bare: liveOverride ? liveOverride.use_bare : s.use_bare,
+        use_jina: liveOverride ? liveOverride.use_jina : s.use_jina,
+        export_dir: liveOverride ? liveOverride.export_dir : s.export_dir,
+        export_filename: liveOverride ? liveOverride.export_filename : s.export_filename
+      };
+
+      const driverMeta = DRIVER_META[cur.driver] || DRIVER_META.claude;
+      const sampleApp = store.applications[0] || { company: "Oxide Computer", role: "Staff Systems Engineer" };
+      const previewFile = formatExportFilename(cur.export_filename, store.profile, sampleApp);
+      const cleanDir = (cur.export_dir || "~/.local/share/quire/exports").replace(/\/+$/, "");
+      const activeEntries = store.profile.entries.filter((e) => !e.archived).length;
+      const hasValidPattern = /\{\{\s*(full_name|company|role)\s*\}\}/.test(cur.export_filename || "");
+
+      side.innerHTML = `
+        <div class="supporting-card">
+          <div class="supporting-header">
+            <div>
+              <div class="supporting-eyebrow">Active Setup Summary</div>
+              <h3 class="supporting-title">${escapeHtml(driverMeta.badge)}</h3>
+            </div>
+            <span class="badge final">Ready</span>
+          </div>
+
+          <div class="supporting-kv-list">
+            <div class="supporting-kv-row">
+              <span class="supporting-kv-key">Runner CLI</span>
+              <span class="supporting-kv-val font-mono font-xs">${escapeHtml(cur.cli_path || `auto (${driverMeta.id})`)}</span>
+            </div>
+            <div class="supporting-kv-row">
+              <span class="supporting-kv-key">Model</span>
+              <span class="supporting-kv-val font-mono font-xs">${escapeHtml(cur.model || driverMeta.defaultModel)}</span>
+            </div>
+            <div class="supporting-kv-row">
+              <span class="supporting-kv-key">Timeout / Budget</span>
+              <span class="supporting-kv-val font-mono font-xs">${escapeHtml(cur.timeout_secs)}s · $${Number(cur.max_budget_usd || 1).toFixed(2)}</span>
+            </div>
+            <div class="supporting-kv-row">
+              <span class="supporting-kv-key">Bare Mode</span>
+              <span class="supporting-kv-val font-mono font-xs">${cur.use_bare ? "--bare enabled" : "default"}</span>
+            </div>
+          </div>
+
+          <div class="supporting-divider"></div>
+
+          <div>
+            <div class="supporting-section-label">Export Path Preview</div>
+            <div class="supporting-path-box">${escapeHtml(cleanDir)}/${escapeHtml(previewFile)}</div>
+          </div>
+
+          <div class="supporting-divider"></div>
+
+          <div>
+            <div class="supporting-section-label">quire doctor · Health Checks</div>
+            <div class="supporting-checklist">
+              <div class="supporting-check-item is-ok">
+                <div class="supporting-check-left">
+                  <span class="supporting-check-icon">✓</span>
+                  <span class="supporting-check-label">SQLite Career Vault</span>
+                </div>
+                <span class="supporting-check-detail">${activeEntries} active entries</span>
+              </div>
+              <div class="supporting-check-item is-ok">
+                <div class="supporting-check-left">
+                  <span class="supporting-check-icon">✓</span>
+                  <span class="supporting-check-label">Embedded Typst &amp; Fonts</span>
+                </div>
+                <span class="supporting-check-detail">Offline (INV-7)</span>
+              </div>
+              <div class="supporting-check-item ${hasValidPattern ? "is-ok" : "is-warn"}">
+                <div class="supporting-check-left">
+                  <span class="supporting-check-icon">${hasValidPattern ? "✓" : "!"}</span>
+                  <span class="supporting-check-label">Export Filename Pattern</span>
+                </div>
+                <span class="supporting-check-detail">${hasValidPattern ? "Valid" : "Static name"}</span>
+              </div>
+              <div class="supporting-check-item ${cur.use_jina ? "is-warn" : "is-ok"}">
+                <div class="supporting-check-left">
+                  <span class="supporting-check-icon">${cur.use_jina ? "!" : "✓"}</span>
+                  <span class="supporting-check-label">Intake Privacy Mode</span>
+                </div>
+                <span class="supporting-check-detail">${cur.use_jina ? "Jina external" : "Local only"}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
     function renderSettings() {
       const container = document.getElementById("settings-screen-container");
       const s = store.settings;
@@ -4006,93 +4621,121 @@ ${p.full_name}`
 
       container.innerHTML = `
         <div class="settings-screen">
-          <div class="settings-container">
-            ${ui.settingsSaveBanner ? `
-              <div class="alert-banner alert-success" style="margin-bottom: 14px;">${escapeHtml(ui.settingsSaveBanner)}</div>
-            ` : ""}
+          <div class="workspace-split workspace-split-compact">
+            <div class="workspace-main">
+              <div class="settings-container">
+                ${ui.settingsSaveBanner ? `
+                  <div class="alert-banner alert-success" style="margin-bottom: 14px;">${escapeHtml(ui.settingsSaveBanner)}</div>
+                ` : ""}
 
-            <div class="settings-section">
-              <h4 class="subsection-title">Agent Runner Settings (SPEC 14, AGENT-1)</h4>
+                <div class="settings-section">
+                  <h4 class="subsection-title">Agent Runner Settings (SPEC 14, AGENT-1)</h4>
 
-              <div class="form-row">
-                <div class="form-group">
-                  <label class="form-label">Active Agent Runner (agent.runner):</label>
-                  <select class="form-input" id="set-driver">
-                    <option value="claude" ${store.activeDriver === "claude" ? "selected" : ""}>Claude Code (claude)</option>
-                    <option value="agy" ${store.activeDriver === "agy" ? "selected" : ""}>Antigravity CLI (agy)</option>
-                  </select>
-                  <span class="form-hint">Synced live with the top rail switcher pill.</span>
+                  <div class="form-row">
+                    <div class="form-group">
+                      <label class="form-label">Active Agent Runner (agent.runner):</label>
+                      <select class="form-input" id="set-driver">
+                        <option value="claude" ${store.activeDriver === "claude" ? "selected" : ""}>Claude Code (claude)</option>
+                        <option value="agy" ${store.activeDriver === "agy" ? "selected" : ""}>Antigravity CLI (agy)</option>
+                      </select>
+                      <span class="form-hint">Synced live with the top rail switcher pill.</span>
+                    </div>
+                    <div class="form-group">
+                      <label class="form-label">Model (agent.model):</label>
+                      <input class="form-input" id="set-model" type="text" value="${escapeHtml(s.model)}" placeholder="e.g. claude-sonnet-4-5" />
+                      <span class="form-hint">Passed to the active CLI runner when starting a session.</span>
+                    </div>
+                  </div>
+
+                  <div class="form-group">
+                    <label class="form-label">${isAgy ? "AGY CLI Path (agent.agy_path):" : "Claude CLI Path (agent.claude_path):"}</label>
+                    <input class="form-input" id="set-cli-path" type="text" placeholder="${isAgy ? "Auto-detect in PATH (e.g. ~/.local/bin/agy)" : "Auto-detect in PATH (e.g. ~/.local/bin/claude)"}" value="${escapeHtml(isAgy ? s.agy_path : s.claude_path)}" />
+                    <span class="form-hint">Leave blank to auto-detect <code>${isAgy ? "agy" : "claude"}</code> on your system PATH.</span>
+                  </div>
+
+                  <div class="form-row">
+                    <div class="form-group">
+                      <label class="form-label">Timeout in Seconds (agent.timeout_secs):</label>
+                      <input class="form-input" id="set-timeout" type="number" min="30" max="1800" value="${escapeHtml(s.timeout_secs)}" />
+                      <span class="form-hint">Default: 300 seconds (5 minutes). Terminated if exceeded (AGENT-9).</span>
+                    </div>
+                    <div class="form-group">
+                      <label class="form-label">Max Budget in USD (agent.max_budget_usd):</label>
+                      <input class="form-input" id="set-budget" type="number" step="0.05" min="0.05" value="${escapeHtml(s.max_budget_usd.toFixed(2))}" />
+                      <span class="form-hint">Passed as <code>--max-budget-usd</code> (default: 1.00 USD).</span>
+                    </div>
+                  </div>
+
+                  <div class="form-group checkbox-group">
+                    <label class="checkbox-label">
+                      <input type="checkbox" id="set-bare" ${s.use_bare ? "checked" : ""} />
+                      <span>Run CLI in Bare Mode (agent.use_bare)</span>
+                    </label>
+                    <span class="form-hint">Passes <code>--bare</code> to prevent loading external user configuration files.</span>
+                  </div>
                 </div>
-                <div class="form-group">
-                  <label class="form-label">Model (agent.model):</label>
-                  <input class="form-input" id="set-model" type="text" value="${escapeHtml(s.model)}" placeholder="e.g. claude-sonnet-4-5" />
-                  <span class="form-hint">Passed to the active CLI runner when starting a session.</span>
-                </div>
-              </div>
 
-              <div class="form-group">
-                <label class="form-label">${isAgy ? "AGY CLI Path (agent.agy_path):" : "Claude CLI Path (agent.claude_path):"}</label>
-                <input class="form-input" id="set-cli-path" type="text" placeholder="${isAgy ? "Auto-detect in PATH (e.g. ~/.local/bin/agy)" : "Auto-detect in PATH (e.g. ~/.local/bin/claude)"}" value="${escapeHtml(isAgy ? s.agy_path : s.claude_path)}" />
-                <span class="form-hint">Leave blank to auto-detect <code>${isAgy ? "agy" : "claude"}</code> on your system PATH.</span>
-              </div>
-
-              <div class="form-row">
-                <div class="form-group">
-                  <label class="form-label">Timeout in Seconds (agent.timeout_secs):</label>
-                  <input class="form-input" id="set-timeout" type="number" min="30" max="1800" value="${escapeHtml(s.timeout_secs)}" />
-                  <span class="form-hint">Default: 300 seconds (5 minutes). Terminated if exceeded (AGENT-9).</span>
+                <div class="settings-section">
+                  <h4 class="subsection-title">Intake Settings (SPEC 13, 14, INTAKE-4)</h4>
+                  <div class="form-group checkbox-group">
+                    <label class="checkbox-label">
+                      <input type="checkbox" id="jina-checkbox" ${s.use_jina ? "checked" : ""} />
+                      <span>Enable Jina Reader for URL Extraction (intake.use_jina)</span>
+                    </label>
+                  </div>
+                  <div class="alert-banner alert-warning privacy-notice" id="jina-notice" style="display: ${s.use_jina ? "block" : "none"};">
+                    <strong>Privacy Notice (INTAKE-4): </strong>
+                    <span>When Jina Reader is enabled, job posting URLs are transmitted to the third-party Jina service (r.jina.ai) to extract readable text. Do not enable this if you are applying through private links, internal portals, or confidential URLs.</span>
+                  </div>
                 </div>
-                <div class="form-group">
-                  <label class="form-label">Max Budget in USD (agent.max_budget_usd):</label>
-                  <input class="form-input" id="set-budget" type="number" step="0.05" min="0.05" value="${escapeHtml(s.max_budget_usd.toFixed(2))}" />
-                  <span class="form-hint">Passed as <code>--max-budget-usd</code> (default: 1.00 USD).</span>
-                </div>
-              </div>
 
-              <div class="form-group checkbox-group">
-                <label class="checkbox-label">
-                  <input type="checkbox" id="set-bare" ${s.use_bare ? "checked" : ""} />
-                  <span>Run CLI in Bare Mode (agent.use_bare)</span>
-                </label>
-                <span class="form-hint">Passes <code>--bare</code> to prevent loading external user configuration files.</span>
+                <div class="settings-section">
+                  <h4 class="subsection-title">Export Settings (SPEC 14, SET-1, SET-2)</h4>
+                  <div class="form-group">
+                    <label class="form-label">Export Directory (export.dir):</label>
+                    <input class="form-input" id="set-export-dir" type="text" value="${escapeHtml(s.export_dir)}" placeholder="~/.local/share/quire/exports" />
+                    <span class="form-hint">Directory where finalised PDF artifacts are copied. Defaults to <code>&lt;data_dir&gt;/exports</code>.</span>
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label">Export Filename Pattern (export.filename):</label>
+                    <input class="form-input" id="set-export-pattern" type="text" value="${escapeHtml(s.export_filename)}" />
+                    <span class="form-hint">Supported placeholders: <code>{{full_name}}</code>, <code>{{company}}</code>, and <code>{{role}}</code>. Illegal characters are sanitised to <code>-</code>.</span>
+                  </div>
+                </div>
+
+                <div class="settings-actions">
+                  <button class="btn btn-primary" type="button" id="set-save-btn">Save Settings</button>
+                  <button class="btn btn-secondary" type="button" id="set-reset-btn">Reset Defaults</button>
+                </div>
               </div>
             </div>
 
-            <div class="settings-section">
-              <h4 class="subsection-title">Intake Settings (SPEC 13, 14, INTAKE-4)</h4>
-              <div class="form-group checkbox-group">
-                <label class="checkbox-label">
-                  <input type="checkbox" id="jina-checkbox" ${s.use_jina ? "checked" : ""} />
-                  <span>Enable Jina Reader for URL Extraction (intake.use_jina)</span>
-                </label>
-              </div>
-              <div class="alert-banner alert-warning privacy-notice" id="jina-notice" style="display: ${s.use_jina ? "block" : "none"};">
-                <strong>Privacy Notice (INTAKE-4): </strong>
-                <span>When Jina Reader is enabled, job posting URLs are transmitted to the third-party Jina service (r.jina.ai) to extract readable text. Do not enable this if you are applying through private links, internal portals, or confidential URLs.</span>
-              </div>
-            </div>
-
-            <div class="settings-section">
-              <h4 class="subsection-title">Export Settings (SPEC 14, SET-1, SET-2)</h4>
-              <div class="form-group">
-                <label class="form-label">Export Directory (export.dir):</label>
-                <input class="form-input" id="set-export-dir" type="text" value="${escapeHtml(s.export_dir)}" placeholder="~/.local/share/quire/exports" />
-                <span class="form-hint">Directory where finalised PDF artifacts are copied. Defaults to <code>&lt;data_dir&gt;/exports</code>.</span>
-              </div>
-              <div class="form-group">
-                <label class="form-label">Export Filename Pattern (export.filename):</label>
-                <input class="form-input" id="set-export-pattern" type="text" value="${escapeHtml(s.export_filename)}" />
-                <span class="form-hint">Supported placeholders: <code>{{full_name}}</code>, <code>{{company}}</code>, and <code>{{role}}</code>. Illegal characters are sanitised to <code>-</code>.</span>
-              </div>
-            </div>
-
-            <div class="settings-actions">
-              <button class="btn btn-primary" type="button" id="set-save-btn">Save Settings</button>
-              <button class="btn btn-secondary" type="button" id="set-reset-btn">Reset Defaults</button>
-            </div>
+            <aside class="workspace-side" id="settings-supporting-pane" aria-label="Active Setup Summary"></aside>
           </div>
         </div>
       `;
+
+      function refreshSettingsSideFromInputs() {
+        renderSettingsSide({
+          driver: document.getElementById("set-driver").value,
+          model: document.getElementById("set-model").value.trim(),
+          cli_path: document.getElementById("set-cli-path").value.trim(),
+          timeout_secs: parseInt(document.getElementById("set-timeout").value, 10) || 300,
+          max_budget_usd: parseFloat(document.getElementById("set-budget").value) || 1.0,
+          use_bare: document.getElementById("set-bare").checked,
+          use_jina: document.getElementById("jina-checkbox").checked,
+          export_dir: document.getElementById("set-export-dir").value.trim(),
+          export_filename: document.getElementById("set-export-pattern").value.trim()
+        });
+      }
+
+      renderSettingsSide();
+
+      ["set-model", "set-cli-path", "set-timeout", "set-budget", "set-export-dir", "set-export-pattern"].forEach((fid) => {
+        const el = document.getElementById(fid);
+        if (el) el.addEventListener("input", refreshSettingsSideFromInputs);
+      });
+      document.getElementById("set-bare").addEventListener("change", refreshSettingsSideFromInputs);
 
       document.getElementById("set-driver").addEventListener("change", (e) => {
         setActiveDriver(e.target.value);
@@ -4103,6 +4746,7 @@ ${p.full_name}`
       jinaCheckbox.addEventListener("change", () => {
         s.use_jina = jinaCheckbox.checked;
         jinaNotice.style.display = s.use_jina ? "block" : "none";
+        refreshSettingsSideFromInputs();
       });
 
       document.getElementById("set-save-btn").addEventListener("click", () => {
