@@ -3,12 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Quire — Floating Paper &amp; Asphalt UI Preview</title>
+  <title>Quire — Interactive Offline Demo</title>
   <link rel="stylesheet" href="../assets/styles/app.css" />
   <style>
     /* =====================================================================
-     * Preview-Only Theme Lab Overrides (NOT bundled into the Rust app)
+     * Preview-Only Styles & Theme Lab Overrides (NOT bundled into Rust app)
      * Strict zero pure-white / zero pure-black palette across all presets.
+     * Zero external network calls (INV-9).
      * ===================================================================== */
 
     /* Paper surface presets */
@@ -80,6 +81,23 @@
       --font-heading: var(--font-sans);
     }
 
+    /* Top rail + Driver Switcher pill layout */
+    .top-rail-wrapper {
+      flex-wrap: wrap;
+    }
+
+    .driver-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background-color: var(--text-muted);
+      margin-right: 6px;
+    }
+
+    .driver-pill-btn.active .driver-dot {
+      background-color: var(--accent);
+    }
+
     /* Preview screen visibility */
     .preview-screen {
       display: none;
@@ -98,6 +116,218 @@
     }
     .create-subpanel.active {
       display: block;
+    }
+
+    /* Progress steps inside Generate */
+    .run-steps-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .run-step-pill {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 11px;
+      border-radius: 10px;
+      background-color: var(--bg-inset);
+      border: 1px solid var(--border-subtle);
+      font-size: 12px;
+      color: var(--text-muted);
+      transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+    }
+    .run-step-pill.active {
+      background-color: var(--info-bg);
+      border-color: var(--info-border);
+      color: var(--info-text);
+      font-weight: 600;
+    }
+    .run-step-pill.done {
+      background-color: var(--success-bg);
+      border-color: var(--success-border);
+      color: var(--success-text);
+      font-weight: 500;
+    }
+    .run-step-pill.cancelled {
+      background-color: var(--warning-bg);
+      border-color: var(--warning-border);
+      color: var(--warning-text);
+    }
+    .run-step-icon {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      width: 16px;
+      text-align: center;
+      flex-shrink: 0;
+    }
+
+    /* Interactive warnings */
+    .warning-item.interactive {
+      cursor: pointer;
+      transition: background-color 0.14s ease, opacity 0.14s ease;
+    }
+    .warning-item.dismissed {
+      opacity: 0.55;
+    }
+    .warning-actions-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 6px;
+    }
+
+    /* Clickable profile links */
+    .profile-link-anchor {
+      color: var(--accent-text);
+      text-decoration: none;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      word-break: break-all;
+    }
+    .profile-link-anchor:hover {
+      text-decoration: underline;
+    }
+
+    /* Starter prompts & tool badges in Chat */
+    .chat-starters-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      padding: 0 0 10px 0;
+    }
+    .starter-chip {
+      border: 1px solid var(--border-color);
+      background-color: var(--bg-inset);
+      color: var(--text-primary);
+      border-radius: 999px;
+      padding: 5px 12px;
+      font-size: 12px;
+      font-family: var(--font-sans);
+      cursor: pointer;
+      transition: background-color 0.14s ease, border-color 0.14s ease;
+    }
+    .starter-chip:hover {
+      background-color: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--accent-text);
+    }
+    .chat-tool-updates {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px dashed var(--border-color);
+    }
+    .chat-tool-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background-color: var(--success-bg);
+      border: 1px solid var(--success-border);
+      color: var(--success-text);
+      font-family: var(--font-mono);
+      font-size: 11px;
+    }
+    .chat-action-link {
+      border: 1px solid var(--accent-border);
+      background-color: var(--accent-soft);
+      color: var(--accent-text);
+      border-radius: 999px;
+      padding: 3px 10px;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .chat-action-link:hover {
+      background-color: var(--accent);
+      color: var(--text-on-asphalt);
+    }
+    .thinking-bubble {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .thinking-dots {
+      display: inline-flex;
+      gap: 4px;
+    }
+    .thinking-dots span {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background-color: var(--accent-text);
+      animation: quirePulse 1.1s infinite ease-in-out;
+    }
+    .thinking-dots span:nth-child(2) { animation-delay: 0.18s; }
+    .thinking-dots span:nth-child(3) { animation-delay: 0.36s; }
+    @keyframes quirePulse {
+      0%, 80%, 100% { opacity: 0.25; transform: scale(0.85); }
+      40% { opacity: 1; transform: scale(1.1); }
+    }
+
+    /* Inline edit panel for entries */
+    .entry-inline-editor {
+      background-color: var(--bg-inset);
+      border: 1px solid var(--border-color);
+      border-radius: 12px;
+      padding: 14px;
+      margin-bottom: 12px;
+    }
+    .entry-archived-card {
+      opacity: 0.68;
+      border-style: dashed;
+    }
+
+    /* Toast notifications (bottom-left, clear of Theme Lab) */
+    .toast-stack {
+      position: fixed;
+      left: 20px;
+      bottom: 18px;
+      z-index: 2100;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-width: 420px;
+      pointer-events: none;
+    }
+    .toast-item {
+      pointer-events: auto;
+      background-color: var(--ink-asphalt);
+      color: var(--text-on-asphalt);
+      border: 1px solid rgba(239, 237, 227, 0.16);
+      border-radius: 12px;
+      padding: 10px 14px;
+      font-size: 12.5px;
+      box-shadow: 0 10px 28px rgba(48, 47, 44, 0.24);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .toast-item.toast-success {
+      border-left: 4px solid var(--success);
+    }
+    .toast-item.toast-warning {
+      border-left: 4px solid var(--warning);
+    }
+    .toast-item.toast-info {
+      border-left: 4px solid var(--accent);
+    }
+    .toast-close {
+      background: transparent;
+      border: none;
+      color: var(--text-on-asphalt);
+      opacity: 0.7;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    .toast-close:hover {
+      opacity: 1;
     }
 
     /* Floating collapsible Theme Lab bar */
@@ -204,7 +434,7 @@
     .mock-cv-sheet {
       background: #f7f5ee;
       color: #302f2c;
-      padding: 32px 34px;
+      padding: 30px 32px;
       border-radius: 10px;
       box-shadow: var(--shadow-sheet);
       font-family: var(--font-serif);
@@ -216,11 +446,17 @@
       letter-spacing: -0.01em;
       color: #302f2c;
     }
+    .mock-cv-headline {
+      font-family: var(--font-sans);
+      font-size: 11.5px;
+      color: #5c5952;
+      margin-top: 2px;
+    }
     .mock-cv-meta {
       font-family: var(--font-sans);
       font-size: 11px;
       color: #5c5952;
-      margin-top: 3px;
+      margin-top: 4px;
       padding-bottom: 10px;
       border-bottom: 1px solid #d9d3c4;
     }
@@ -239,15 +475,18 @@
     .mock-cv-role-line {
       display: flex;
       justify-content: space-between;
+      gap: 10px;
       font-size: 12.5px;
       font-weight: 700;
-      margin-top: 6px;
+      margin-top: 7px;
+      color: #302f2c;
     }
     .mock-cv-dates {
       font-family: var(--font-mono);
       font-size: 10.5px;
       font-weight: 500;
       color: #5c5952;
+      white-space: nowrap;
     }
     .mock-cv-bullets {
       margin: 4px 0 8px 16px;
@@ -258,11 +497,65 @@
       flex-direction: column;
       gap: 4px;
     }
+    .mock-cv-skills {
+      font-family: var(--font-sans);
+      font-size: 11.5px;
+      color: #302f2c;
+    }
+
+    /* Artifact version picker row */
+    .review-artifact-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+    .review-selector-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    /* Url fetch row inside Add Application modal */
+    .url-fetch-row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .url-fetch-row .input-field {
+      flex: 1;
+    }
+    .confirm-preview-box {
+      background-color: var(--bg-inset);
+      border: 1px solid var(--border-color);
+      border-radius: 10px;
+      padding: 12px 14px;
+      font-size: 12.5px;
+      color: var(--text-primary);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .confirm-jd-snippet {
+      max-height: 150px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      background-color: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
   </style>
 </head>
 <body>
   <div class="app-shell">
-    <!-- Excalidraw-style Floating Top Icon-Only Rail -->
+    <!-- Excalidraw-style Floating Top Icon-Only Rail + Driver Switcher -->
     <header class="top-rail-wrapper">
       <nav class="icon-rail" id="nav-links" aria-label="Primary navigation">
         <button class="rail-icon-btn active" data-tab="create" title="Create" aria-label="Create" data-tooltip="Create">
@@ -281,6 +574,16 @@
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10"/><circle cx="17" cy="7" r="2.5"/><path d="M20 17H10"/><circle cx="7" cy="17" r="2.5"/></svg>
         </button>
       </nav>
+
+      <!-- Compact Segmented Driver Switcher -->
+      <div class="driver-switcher" id="top-driver-switcher" role="group" aria-label="Active Agent Driver">
+        <button class="driver-pill-btn active" type="button" data-driver="claude" title="Use Claude Code CLI driver">
+          <span class="driver-dot"></span><span>Claude</span>
+        </button>
+        <button class="driver-pill-btn" type="button" data-driver="agy" title="Use Antigravity CLI (agy) driver">
+          <span class="driver-dot"></span><span>agy</span>
+        </button>
+      </div>
     </header>
 
     <!-- Main Content -->
@@ -298,757 +601,75 @@
       </header>
 
       <div class="screen-container">
-        <!-- ===================== PROFILE SCREEN ===================== -->
-        <section class="preview-screen" data-screen="profile">
-          <div class="vault-screen-view">
-            <div class="vault-subnav-bar" id="vault-subnav">
-              <button class="subnav-btn active" data-subtab="profile">Basic Info &amp; Links</button>
-              <button class="subnav-btn" data-subtab="entries">Entries &amp; Highlights</button>
-              <button class="subnav-btn" data-subtab="skills">Skills</button>
-              <button class="subnav-btn" data-subtab="tags">Tags</button>
-            </div>
-
-            <!-- Basic Info & Links -->
-            <div class="vault-subpanel active" data-subpanel="profile">
-              <div class="profile-editor-layout">
-                <div class="card">
-                  <h3 class="card-title">Personal Information</h3>
-                  <p class="card-subtitle">Stored locally in your SQLite career vault and injected into Typst templates at render time.</p>
-                  <div class="form-row-2col">
-                    <div class="form-group">
-                      <label>Full Name *</label>
-                      <input type="text" class="input-field" value="Clara Vance" />
-                    </div>
-                    <div class="form-group">
-                      <label>Email *</label>
-                      <input type="email" class="input-field" value="clara.vance@fastmail.com" />
-                    </div>
-                  </div>
-                  <div class="form-row-2col">
-                    <div class="form-group">
-                      <label>Phone</label>
-                      <input type="text" class="input-field" value="+44 7700 900412" />
-                    </div>
-                    <div class="form-group">
-                      <label>Location</label>
-                      <input type="text" class="input-field" value="Edinburgh, UK (Remote / Hybrid)" />
-                    </div>
-                  </div>
-                  <div class="form-group">
-                    <label>Headline</label>
-                    <input type="text" class="input-field" value="Staff Systems Engineer — Rust, Distributed Storage &amp; Developer Tooling" />
-                  </div>
-                  <button class="btn btn-primary btn-sm">Save Profile</button>
-                </div>
-
-                <div class="card">
-                  <h3 class="card-title">Profile Links (3)</h3>
-                  <div class="links-list">
-                    <div class="link-row">
-                      <div class="link-info">
-                        <span class="font-semibold">GitHub</span>
-                        <span class="link-url">https://github.com/claravance</span>
-                      </div>
-                      <button class="btn btn-danger btn-xs">Remove</button>
-                    </div>
-                    <div class="link-row">
-                      <div class="link-info">
-                        <span class="font-semibold">Writing &amp; Notes</span>
-                        <span class="link-url">https://claravance.dev/notes</span>
-                      </div>
-                      <button class="btn btn-danger btn-xs">Remove</button>
-                    </div>
-                    <div class="link-row">
-                      <div class="link-info">
-                        <span class="font-semibold">LinkedIn</span>
-                        <span class="link-url">https://linkedin.com/in/clara-vance</span>
-                      </div>
-                      <button class="btn btn-danger btn-xs">Remove</button>
-                    </div>
-                  </div>
-                  <div class="add-link-form">
-                    <div class="subheading">Add New Link</div>
-                    <div class="form-row-2col">
-                      <div class="form-group">
-                        <label>Label</label>
-                        <input type="text" class="input-field" placeholder="e.g. Portfolio" />
-                      </div>
-                      <div class="form-group">
-                        <label>URL</label>
-                        <input type="text" class="input-field" placeholder="https://..." />
-                      </div>
-                    </div>
-                    <button class="btn btn-secondary btn-sm">+ Add Link</button>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <!-- Entries & Highlights -->
-            <div class="vault-subpanel" data-subpanel="entries">
-              <div class="entries-editor-view">
-                <div class="entries-header-row">
-                  <div>
-                    <h3 class="screen-title">Experience, Projects &amp; Education (2)</h3>
-                    <p class="screen-subtitle">Highlights are rendered verbatim on every tailored CV (INV-2).</p>
-                  </div>
-                  <button class="btn btn-primary btn-sm">+ Add Entry</button>
-                </div>
-
-                <div class="entries-stack">
-                  <div class="card entry-item-card">
-                    <div class="entry-card-header">
-                      <div class="entry-title-row">
-                        <span class="badge badge-kind">work</span>
-                        <span class="entry-title">Staff Systems Engineer</span>
-                        <span class="entry-org">@ Northbridge Telemetry</span>
-                      </div>
-                      <div class="entry-actions-row">
-                        <button class="btn btn-secondary btn-xs">Edit</button>
-                        <button class="btn btn-danger btn-xs">Archive</button>
-                      </div>
-                    </div>
-                    <div class="entry-meta-row">
-                      <span>2022-04 — Present</span>
-                      <span class="meta-dot">•</span>
-                      <span>Edinburgh / Remote</span>
-                    </div>
-                    <p class="entry-desc">Technical lead for the embedded ingestion engine and local-first query layer serving 420+ enterprise deployments.</p>
-                    <div class="highlights-subcontainer">
-                      <div class="highlights-title">Verbatim Highlights (3)</div>
-                      <div class="highlight-item-row">
-                        <span class="bullet-marker">•</span>
-                        <span class="hl-body">Re-architected the WAL compaction pipeline in Rust, cutting p99 write latency from 48 ms to 6.2 ms under 120k events/sec load.</span>
-                        <div class="hl-controls">
-                          <button class="btn-icon" disabled title="Move up">▲</button>
-                          <button class="btn-icon" title="Move down">▼</button>
-                          <button class="btn btn-danger btn-xs">×</button>
-                        </div>
-                      </div>
-                      <div class="highlight-item-row">
-                        <span class="bullet-marker">•</span>
-                        <span class="hl-body">Designed a deterministic SQLite snapshot sync protocol used across 14,000 desktop clients with zero data-loss incidents over 24 months.</span>
-                        <div class="hl-controls">
-                          <button class="btn-icon" title="Move up">▲</button>
-                          <button class="btn-icon" title="Move down">▼</button>
-                          <button class="btn btn-danger btn-xs">×</button>
-                        </div>
-                      </div>
-                      <div class="highlight-item-row">
-                        <span class="bullet-marker">•</span>
-                        <span class="hl-body">Mentored 5 engineers across storage and CLI teams; instituted property-based testing that caught 19 edge-case crash bugs prior to GA.</span>
-                        <div class="hl-controls">
-                          <button class="btn-icon" title="Move up">▲</button>
-                          <button class="btn-icon" disabled title="Move down">▼</button>
-                          <button class="btn btn-danger btn-xs">×</button>
-                        </div>
-                      </div>
-                      <div class="add-hl-inline-form">
-                        <input type="text" class="input-field hl-input" placeholder="Add a new verbatim achievement bullet..." />
-                        <button class="btn btn-secondary btn-sm">+ Add Highlight</button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <!-- Skills -->
-            <div class="vault-subpanel" data-subpanel="skills">
-              <div class="skills-editor-view">
-                <div class="card">
-                  <h3 class="card-title">Skills (8)</h3>
-                  <div class="form-row-2col">
-                    <div class="form-group">
-                      <label>Skill Name *</label>
-                      <input type="text" class="input-field" placeholder="e.g. Rust, Distributed Systems" />
-                    </div>
-                    <div class="form-group">
-                      <label>Category (optional)</label>
-                      <input type="text" class="input-field" placeholder="e.g. Languages, Infrastructure" />
-                    </div>
-                  </div>
-                  <button class="btn btn-primary btn-sm">+ Add Skill</button>
-                  <div class="skills-chips-container">
-                    <span class="skill-chip"><span class="skill-name">Rust</span><span class="skill-cat">Languages</span><button class="chip-delete-btn">×</button></span>
-                    <span class="skill-chip"><span class="skill-name">SQLite &amp; WAL Internals</span><span class="skill-cat">Storage</span><button class="chip-delete-btn">×</button></span>
-                    <span class="skill-chip"><span class="skill-name">Typst</span><span class="skill-cat">Tooling</span><button class="chip-delete-btn">×</button></span>
-                    <span class="skill-chip"><span class="skill-name">Tokio / Async I/O</span><span class="skill-cat">Systems</span><button class="chip-delete-btn">×</button></span>
-                    <span class="skill-chip"><span class="skill-name">PostgreSQL</span><span class="skill-cat">Storage</span><button class="chip-delete-btn">×</button></span>
-                    <span class="skill-chip"><span class="skill-name">Linux Performance</span><span class="skill-cat">Systems</span><button class="chip-delete-btn">×</button></span>
-                    <span class="skill-chip"><span class="skill-name">TypeScript</span><span class="skill-cat">Languages</span><button class="chip-delete-btn">×</button></span>
-                    <span class="skill-chip"><span class="skill-name">CI / Release Engineering</span><span class="skill-cat">Infra</span><button class="chip-delete-btn">×</button></span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <!-- Tags -->
-            <div class="vault-subpanel" data-subpanel="tags">
-              <div class="tags-editor-view">
-                <div class="card">
-                  <h3 class="card-title">Tags (5)</h3>
-                  <p class="card-subtitle">Attach tags to entries and highlights so the agent can retrieve relevant achievements per role.</p>
-                  <div class="tags-chips-container" style="margin-top: 4px;">
-                    <span class="tag-chip"><span class="tag-label">Systems Programming</span><span class="tag-slug font-mono font-xs text-muted">systems</span><button class="chip-delete-btn">×</button></span>
-                    <span class="tag-chip"><span class="tag-label">Local-First</span><span class="tag-slug font-mono font-xs text-muted">local-first</span><button class="chip-delete-btn">×</button></span>
-                    <span class="tag-chip"><span class="tag-label">Leadership</span><span class="tag-slug font-mono font-xs text-muted">leadership</span><button class="chip-delete-btn">×</button></span>
-                    <span class="tag-chip"><span class="tag-label">Developer Tools</span><span class="tag-slug font-mono font-xs text-muted">devtools</span><button class="chip-delete-btn">×</button></span>
-                    <span class="tag-chip"><span class="tag-label">Observability</span><span class="tag-slug font-mono font-xs text-muted">observability</span><button class="chip-delete-btn">×</button></span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <!-- ===================== APPLICATIONS SCREEN ===================== -->
-        <section class="preview-screen" data-screen="applications">
-          <div class="applications-screen-view">
-            <div class="apps-header-row">
-              <div>
-                <h3 class="screen-title">Applications (5)</h3>
-                <p class="screen-subtitle">Manage job applications, update statuses, and create tailored drafts.</p>
-              </div>
-              <button class="btn btn-primary" id="open-add-app-btn">+ Add Application</button>
-            </div>
-
-            <div class="table-container">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>Company</th>
-                    <th>Role</th>
-                    <th>Status</th>
-                    <th>Latest Artifact</th>
-                    <th>Created</th>
-                    <th class="text-right">Quick Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td class="font-semibold">Oxide Computer</td>
-                    <td>
-                      <div class="role-cell">
-                        <span>Staff Systems Software Engineer</span>
-                        <a href="#preview" class="source-url-link" onclick="return false;">Link ↗</a>
-                      </div>
-                    </td>
-                    <td>
-                      <select class="status-select status-drafted" onchange="updateStatusClass(this)">
-                        <option value="new">new</option>
-                        <option value="drafted" selected>drafted</option>
-                        <option value="sent">sent</option>
-                        <option value="interview">interview</option>
-                        <option value="offer">offer</option>
-                        <option value="rejected">rejected</option>
-                        <option value="withdrawn">withdrawn</option>
-                      </select>
-                    </td>
-                    <td><span class="badge draft">draft</span></td>
-                    <td class="text-muted font-mono font-xs">2026-11-29</td>
-                    <td class="text-right action-buttons-cell">
-                      <button class="btn btn-secondary btn-xs" onclick="openCreateMode('generate')">Generate CV</button>
-                      <button class="btn btn-secondary btn-xs" onclick="openCreateMode('review')">Review Draft</button>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td class="font-semibold">Zed Industries</td>
-                    <td>
-                      <div class="role-cell">
-                        <span>Senior Rust Engineer — Collaboration</span>
-                        <a href="#preview" class="source-url-link" onclick="return false;">Link ↗</a>
-                      </div>
-                    </td>
-                    <td>
-                      <select class="status-select status-interview" onchange="updateStatusClass(this)">
-                        <option value="new">new</option>
-                        <option value="drafted">drafted</option>
-                        <option value="sent">sent</option>
-                        <option value="interview" selected>interview</option>
-                        <option value="offer">offer</option>
-                        <option value="rejected">rejected</option>
-                        <option value="withdrawn">withdrawn</option>
-                      </select>
-                    </td>
-                    <td><span class="badge final">final</span></td>
-                    <td class="text-muted font-mono font-xs">2026-11-21</td>
-                    <td class="text-right action-buttons-cell">
-                      <button class="btn btn-secondary btn-xs" onclick="openCreateMode('generate')">Generate CV</button>
-                      <button class="btn btn-secondary btn-xs" onclick="openCreateMode('review')">Review Draft</button>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td class="font-semibold">Turso</td>
-                    <td>
-                      <div class="role-cell">
-                        <span>Principal Storage Engineer</span>
-                        <a href="#preview" class="source-url-link" onclick="return false;">Link ↗</a>
-                      </div>
-                    </td>
-                    <td>
-                      <select class="status-select status-sent" onchange="updateStatusClass(this)">
-                        <option value="new">new</option>
-                        <option value="drafted">drafted</option>
-                        <option value="sent" selected>sent</option>
-                        <option value="interview">interview</option>
-                        <option value="offer">offer</option>
-                        <option value="rejected">rejected</option>
-                        <option value="withdrawn">withdrawn</option>
-                      </select>
-                    </td>
-                    <td><span class="badge final">final</span></td>
-                    <td class="text-muted font-mono font-xs">2026-11-18</td>
-                    <td class="text-right action-buttons-cell">
-                      <button class="btn btn-secondary btn-xs" onclick="openCreateMode('generate')">Generate CV</button>
-                      <button class="btn btn-secondary btn-xs" onclick="openCreateMode('review')">Review Draft</button>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td class="font-semibold">Linear</td>
-                    <td>
-                      <div class="role-cell">
-                        <span>Sync Engine Engineer</span>
-                      </div>
-                    </td>
-                    <td>
-                      <select class="status-select status-new" onchange="updateStatusClass(this)">
-                        <option value="new" selected>new</option>
-                        <option value="drafted">drafted</option>
-                        <option value="sent">sent</option>
-                        <option value="interview">interview</option>
-                        <option value="offer">offer</option>
-                        <option value="rejected">rejected</option>
-                        <option value="withdrawn">withdrawn</option>
-                      </select>
-                    </td>
-                    <td><span class="badge-none">none</span></td>
-                    <td class="text-muted font-mono font-xs">2026-12-01</td>
-                    <td class="text-right action-buttons-cell">
-                      <button class="btn btn-secondary btn-xs" onclick="openCreateMode('generate')">Generate CV</button>
-                      <button class="btn btn-secondary btn-xs" disabled>Review Draft</button>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td class="font-semibold">Fly.io</td>
-                    <td>
-                      <div class="role-cell">
-                        <span>Distributed Systems Engineer</span>
-                      </div>
-                    </td>
-                    <td>
-                      <select class="status-select status-offer" onchange="updateStatusClass(this)">
-                        <option value="new">new</option>
-                        <option value="drafted">drafted</option>
-                        <option value="sent">sent</option>
-                        <option value="interview">interview</option>
-                        <option value="offer" selected>offer</option>
-                        <option value="rejected">rejected</option>
-                        <option value="withdrawn">withdrawn</option>
-                      </select>
-                    </td>
-                    <td><span class="badge final">final</span></td>
-                    <td class="text-muted font-mono font-xs">2026-11-08</td>
-                    <td class="text-right action-buttons-cell">
-                      <button class="btn btn-secondary btn-xs" onclick="openCreateMode('generate')">Generate CV</button>
-                      <button class="btn btn-secondary btn-xs" onclick="openCreateMode('review')">Review Draft</button>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </section>
-
-        <!-- ===================== CHAT SCREEN ===================== -->
-        <section class="preview-screen" data-screen="chat">
-          <div class="chat-screen-view">
-            <div class="card chat-header-bar">
-              <div class="chat-header-left">
-                <h3 class="card-title">Chat</h3>
-                <span class="badge badge-kind">Claude Code</span>
-                <span class="chat-mode-hint">MCP profile &amp; tracker writes enabled</span>
-              </div>
-              <div class="chat-header-actions">
-                <button class="btn btn-secondary btn-sm" id="reset-chat-btn">New Chat</button>
-              </div>
-            </div>
-
-            <div class="card chat-messages-pane">
-              <div class="chat-messages-list" id="chat-messages-list">
-                <div class="chat-bubble-row user">
-                  <div class="chat-bubble user">
-                    <div class="chat-bubble-meta">
-                      <span class="chat-bubble-role">You</span>
-                      <span class="chat-bubble-time">17:42</span>
-                    </div>
-                    <div class="chat-bubble-content">Log a new application for Oxide Computer (Staff Systems Software Engineer) and draft a 1-page CV emphasizing our Rust WAL compaction and local-first storage work.</div>
-                  </div>
-                </div>
-
-                <div class="chat-bubble-row assistant">
-                  <div class="chat-bubble assistant">
-                    <div class="chat-bubble-meta">
-                      <span class="chat-bubble-role">Quire Assistant</span>
-                      <span class="chat-bubble-time">17:43</span>
-                    </div>
-                    <div class="chat-bubble-content">Done — I created the application for Oxide Computer and saved Draft v2 via Quire's MCP tools:
-
-• Selected 2 work entries and 6 verbatim highlights tagged `systems` and `local-first`.
-• Compiled with `classic-editorial` (1 page, 0 errors, 1 advisory warning on highlight density).
-• Drafted a concise outreach email referencing your WAL compaction benchmark.
-
-Open Draft Review to inspect the 2x page preview and finalise when ready.</div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div class="card chat-composer">
-              <textarea class="input-field chat-composer-input" id="chat-input" rows="3" placeholder="Tell Quire about a role, project, skill, job application, or ask for a CV draft..."></textarea>
-              <div class="chat-composer-actions">
-                <span class="form-hint">Session-scoped history. Click New Chat to start fresh.</span>
-                <div class="chat-composer-buttons">
-                  <button class="btn btn-primary" id="chat-send-btn">Send</button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <!-- ===================== CREATE SCREEN (Generate + Draft Review + Templates) ===================== -->
+        <!-- ===================== CREATE SCREEN ===================== -->
         <section class="preview-screen active" data-screen="create">
           <div class="create-screen-view">
             <div class="create-toolbar" id="create-toolbar">
               <div class="vault-subnav-bar create-subnav" id="create-subnav">
-                <button class="subnav-btn active" data-create-mode="generate">Generate</button>
-                <button class="subnav-btn" data-create-mode="review">Draft Review</button>
+                <button class="subnav-btn active" type="button" data-create-mode="generate">Generate</button>
+                <button class="subnav-btn" type="button" data-create-mode="review">Draft Review</button>
               </div>
             </div>
 
             <!-- Generate sub-panel -->
-            <div class="create-subpanel active" data-create-panel="generate">
-              <div class="run-screen-view">
-                <div class="card run-config-card">
-                  <h3 class="card-title">Compose Tailored Draft</h3>
-                  <div class="run-controls-row">
-                    <div class="form-group app-selector-group">
-                      <label class="form-label">Target Application</label>
-                      <select class="form-input">
-                        <option>Oxide Computer — Staff Systems Software Engineer (drafted)</option>
-                        <option>Linear — Sync Engine Engineer (new)</option>
-                        <option>Zed Industries — Senior Rust Engineer (interview)</option>
-                      </select>
-                    </div>
-                    <div class="form-group" style="min-width: 220px; margin-bottom: 0;">
-                      <label class="form-label">Agent Driver</label>
-                      <select class="form-input">
-                        <option>Claude Code (claude)</option>
-                        <option>Antigravity CLI (agy)</option>
-                      </select>
-                    </div>
-                    <div class="run-buttons-group">
-                      <button class="btn btn-primary btn-start-run" onclick="openCreateMode('review')">Start Agent Run</button>
-                    </div>
-                  </div>
-                </div>
-
-                <div class="run-status-bar">
-                  <div class="status-indicator-col">
-                    <span class="status-label">Status:</span>
-                    <span class="status-val text-success">Completed (Draft v2 saved)</span>
-                  </div>
-                  <div class="elapsed-timer-col">
-                    <span class="timer-label">Elapsed:</span>
-                    <span class="timer-val font-mono">00:24</span>
-                  </div>
-                </div>
-
-                <div class="alert-banner alert-success outcome-banner">
-                  <div class="outcome-text">
-                    <strong>Draft v2 created!</strong> Rendered 1 page with 1 advisory warning.
-                  </div>
-                  <button class="btn btn-secondary btn-sm" onclick="openCreateMode('review')">Open Draft Review →</button>
-                </div>
-
-                <div class="card event-stream-card">
-                  <h3 class="card-title">Agent Activity Log</h3>
-                  <div class="console-log-container">
-                    <div class="console-line"><span class="console-time font-mono">17:42:08</span><span class="console-desc">Spawned Claude Code with Quire MCP server (stdio)</span></div>
-                    <div class="console-line"><span class="console-time font-mono">17:42:11</span><span class="console-desc">Tool call: get_application_context (oxide-computer)</span></div>
-                    <div class="console-line"><span class="console-time font-mono">17:42:15</span><span class="console-desc">Tool call: list_vault_entries (returned 4 entries, 14 verbatim highlights)</span></div>
-                    <div class="console-line"><span class="console-time font-mono">17:42:26</span><span class="console-desc">Tool call: submit_draft — validated 6 verbatim highlights, compiled PDF (1 page)</span></div>
-                    <div class="console-line"><span class="console-time font-mono">17:42:32</span><span class="console-desc">Run finished cleanly (cost: $0.14).</span></div>
-                  </div>
-                </div>
-              </div>
-            </div>
+            <div class="create-subpanel active" data-create-panel="generate" id="create-generate-panel"></div>
 
             <!-- Draft Review sub-panel -->
-            <div class="create-subpanel" data-create-panel="review">
-              <div class="draft-review-view">
-                <div class="review-layout">
-                  <header class="review-header-bar">
-                    <div class="artifact-meta-headline">
-                      <h2>Oxide Computer — Staff Systems Software Engineer</h2>
-                      <div class="badges-row">
-                        <span class="badge draft">DRAFT v2</span>
-                        <span class="meta-text">Created: 2026-11-29T17:42:32Z</span>
-                      </div>
-                    </div>
-                    <div class="review-actions">
-                      <button class="btn btn-primary btn-finalise" id="open-finalise-btn">Finalise Artifact</button>
-                    </div>
-                  </header>
+            <div class="create-subpanel" data-create-panel="review" id="create-review-panel"></div>
 
-                  <div class="alert-banner alert-info" id="copy-banner" style="display: none;">
-                    <span id="copy-banner-text"></span>
-                  </div>
-
-                  <div class="review-columns">
-                    <section class="previews-column">
-                      <h3 class="section-title">CV Preview (1 page)</h3>
-                      <div class="preview-images-list">
-                        <div class="page-preview-wrapper">
-                          <div class="page-number-tag">Page 1</div>
-                          <div class="mock-cv-sheet">
-                            <div class="mock-cv-name">Clara Vance</div>
-                            <div class="mock-cv-meta">Edinburgh, UK · clara.vance@fastmail.com · github.com/claravance · claravance.dev/notes</div>
-
-                            <div class="mock-cv-section">
-                              <div class="mock-cv-section-title">Experience</div>
-                              <div class="mock-cv-role-line">
-                                <span>Staff Systems Engineer — Northbridge Telemetry</span>
-                                <span class="mock-cv-dates">2022-04 — Present</span>
-                              </div>
-                              <ul class="mock-cv-bullets">
-                                <li>Re-architected the WAL compaction pipeline in Rust, cutting p99 write latency from 48 ms to 6.2 ms under 120k events/sec load.</li>
-                                <li>Designed a deterministic SQLite snapshot sync protocol used across 14,000 desktop clients with zero data-loss incidents over 24 months.</li>
-                                <li>Mentored 5 engineers across storage and CLI teams; instituted property-based testing that caught 19 edge-case crash bugs prior to GA.</li>
-                              </ul>
-
-                              <div class="mock-cv-role-line">
-                                <span>Senior Infrastructure Engineer — Kelpie Cloud</span>
-                                <span class="mock-cv-dates">2019-01 — 2022-03</span>
-                              </div>
-                              <ul class="mock-cv-bullets">
-                                <li>Built zero-downtime NVMe volume migration tooling in Rust and Linux io_uring, moving 180 TB of live customer state without packet loss.</li>
-                                <li>Reduced cold-start times for internal build sandboxes by 64% via overlayfs image layering and static musl binaries.</li>
-                              </ul>
-                            </div>
-
-                            <div class="mock-cv-section">
-                              <div class="mock-cv-section-title">Selected Skills</div>
-                              <div style="font-family: var(--font-sans); font-size: 11.5px; color: #292524;">
-                                <strong>Languages:</strong> Rust, C, TypeScript · <strong>Storage &amp; Systems:</strong> SQLite &amp; WAL Internals, Linux io_uring, Tokio, PostgreSQL
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    </section>
-
-                    <section class="details-column">
-                      <div class="card warnings-card">
-                        <h3 class="card-title text-warning">Warnings (1)</h3>
-                        <div class="warnings-list">
-                          <div class="warning-item">
-                            <div class="warning-badge">HIGHLIGHT_DENSITY</div>
-                            <div class="warning-content">
-                              <strong>Compact Page Margin</strong>
-                              <p class="warning-message">Page 1 is at 94% vertical fill; adding another highlight may overflow to page 2.</p>
-                              <p class="warning-explanation">Advisory only — you can still finalise this draft if the visual preview looks balanced.</p>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div class="card email-card">
-                        <div class="card-header-flex">
-                          <h3 class="card-title">Outreach Email Draft</h3>
-                          <div class="email-actions-flex">
-                            <a href="mailto:hiring@oxide.computer" class="btn btn-secondary btn-sm">Open in Email Client (mailto:)</a>
-                          </div>
-                        </div>
-
-                        <div class="form-group">
-                          <div class="label-with-copy">
-                            <label>Subject</label>
-                            <button class="copy-btn" onclick="showCopyNotice('Copied subject to clipboard.')">Copy Subject</button>
-                          </div>
-                          <input type="text" class="input-field text-readonly" readonly value="Application: Staff Systems Software Engineer — Clara Vance" />
-                        </div>
-
-                        <div class="form-group">
-                          <div class="label-with-copy">
-                            <label>Body</label>
-                            <button class="copy-btn" onclick="showCopyNotice('Copied email body to clipboard (512 characters).')">Copy Body</button>
-                          </div>
-                          <textarea class="textarea-field text-readonly email-body-area" rows="8" readonly>Hello Oxide team,
-
-I've followed Oxide's work on co-designed hardware and Rust control-plane tooling for years, and I'm excited to apply for the Staff Systems Software Engineer role.
-
-Most recently at Northbridge Telemetry, I led the Rust WAL compaction rewrite (bringing p99 write latency from 48 ms down to 6.2 ms) and built our deterministic SQLite snapshot sync layer. I've attached a tailored 1-page CV with further details.
-
-Warm regards,
-Clara Vance</textarea>
-                        </div>
-                      </div>
-                    </section>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <!-- Templates sub-panel (accessible from Templates header pill button) -->
-            <div class="create-subpanel" data-create-panel="templates">
-              <div class="templates-screen">
-                <div class="templates-layout">
-                  <div class="templates-sidebar">
-                    <div class="templates-sidebar-header">
-                      <h3>Templates (2)</h3>
-                    </div>
-                    <div class="templates-nav-list">
-                      <div class="template-list-item active">
-                        <div class="template-item-top">
-                          <span class="template-name">classic-editorial</span>
-                          <span class="badge badge-kind">default</span>
-                        </div>
-                        <span class="template-meta">Target: 1 page · Built-in</span>
-                      </div>
-                      <div class="template-list-item">
-                        <div class="template-item-top">
-                          <span class="template-name">compact-two-page</span>
-                        </div>
-                        <span class="template-meta">Target: 2 pages · Custom</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div class="template-editor-pane">
-                    <div class="editor-header-bar">
-                      <div class="editor-header-left">
-                        <h2>classic-editorial</h2>
-                        <span class="badge badge-kind">1 page target</span>
-                      </div>
-                      <div class="editor-header-actions">
-                        <button class="btn btn-secondary btn-sm">Validate &amp; Preview</button>
-                        <button class="btn btn-primary btn-sm">Save Template</button>
-                      </div>
-                    </div>
-                    <div class="source-editor-group">
-                      <label class="form-label">Typst Source (data passed via sys.inputs.cv_json — INV-3)</label>
-                      <textarea class="typst-editor form-textarea" rows="10">#let cv = json.decode(sys.inputs.cv_json)
-#set page(paper: "a4", margin: (x: 16mm, y: 15mm))
-#set text(font: "Inter", size: 9.5pt, fill: rgb("#1e1c19"))
-
-= #cv.profile.full_name
-#text(size: 8.5pt, fill: rgb("#686158"))[#cv.profile.location · #cv.profile.email]</textarea>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
+            <!-- Templates sub-panel -->
+            <div class="create-subpanel" data-create-panel="templates" id="create-templates-panel"></div>
           </div>
         </section>
+
+        <!-- ===================== PROFILE SCREEN ===================== -->
+        <section class="preview-screen" data-screen="profile">
+          <div class="vault-screen-view">
+            <div class="vault-subnav-bar" id="vault-subnav">
+              <button class="subnav-btn active" type="button" data-subtab="profile">Basic Info &amp; Links</button>
+              <button class="subnav-btn" type="button" data-subtab="entries">Entries &amp; Highlights</button>
+              <button class="subnav-btn" type="button" data-subtab="skills">Skills</button>
+              <button class="subnav-btn" type="button" data-subtab="tags">Tags</button>
+              <button class="subnav-btn" type="button" data-subtab="autofill">Auto-Fill</button>
+            </div>
+
+            <div class="vault-subpanel active" data-subpanel="profile" id="profile-basic-panel"></div>
+            <div class="vault-subpanel" data-subpanel="entries" id="profile-entries-panel"></div>
+            <div class="vault-subpanel" data-subpanel="skills" id="profile-skills-panel"></div>
+            <div class="vault-subpanel" data-subpanel="tags" id="profile-tags-panel"></div>
+            <div class="vault-subpanel" data-subpanel="autofill" id="profile-autofill-panel"></div>
+          </div>
+        </section>
+
+        <!-- ===================== CHAT SCREEN ===================== -->
+        <section class="preview-screen" data-screen="chat" id="chat-screen-container"></section>
+
+        <!-- ===================== APPLICATIONS SCREEN ===================== -->
+        <section class="preview-screen" data-screen="applications" id="applications-screen-container"></section>
 
         <!-- ===================== SETTINGS SCREEN ===================== -->
-        <section class="preview-screen" data-screen="settings">
-          <div class="settings-screen">
-            <div class="settings-container">
-              <div class="settings-section">
-                <h4 class="subsection-title">Agent Runner Settings (SPEC 14, AGENT-1)</h4>
-
-                <div class="form-group">
-                  <label class="form-label">Active Agent Runner (agent.runner):</label>
-                  <select class="form-input">
-                    <option value="claude" selected>Claude Code (claude)</option>
-                    <option value="agy">Antigravity CLI (agy)</option>
-                  </select>
-                  <span class="form-hint">Choose which local CLI runner Quire invokes for Chat and Run screens.</span>
-                </div>
-
-                <div class="form-group">
-                  <label class="form-label">Claude CLI Path (agent.claude_path):</label>
-                  <input class="form-input" type="text" placeholder="Auto-detect in PATH (e.g. ~/.local/bin/claude)" value="" />
-                  <span class="form-hint">Leave blank to auto-detect <code>claude</code> on your system PATH.</span>
-                </div>
-
-                <div class="form-row">
-                  <div class="form-group">
-                    <label class="form-label">Timeout in Seconds (agent.timeout_secs):</label>
-                    <input class="form-input" type="number" value="300" />
-                    <span class="form-hint">Default: 300 seconds (5 minutes). Terminated if exceeded (AGENT-9).</span>
-                  </div>
-                  <div class="form-group">
-                    <label class="form-label">Max Budget in USD (agent.max_budget_usd):</label>
-                    <input class="form-input" type="number" step="0.05" value="1.00" />
-                    <span class="form-hint">Passed as <code>--max-budget-usd</code> (default: 1.00 USD).</span>
-                  </div>
-                </div>
-
-                <div class="form-group checkbox-group">
-                  <label class="checkbox-label">
-                    <input type="checkbox" checked />
-                    <span>Run Claude in Bare Mode (agent.use_bare)</span>
-                  </label>
-                  <span class="form-hint">Passes <code>--bare</code> to prevent loading user configuration files.</span>
-                </div>
-              </div>
-
-              <div class="settings-section">
-                <h4 class="subsection-title">Intake Settings (SPEC 13, 14, INTAKE-4)</h4>
-                <div class="form-group checkbox-group">
-                  <label class="checkbox-label">
-                    <input type="checkbox" id="jina-checkbox" checked />
-                    <span>Enable Jina Reader for URL Extraction (intake.use_jina)</span>
-                  </label>
-                </div>
-                <div class="alert-banner alert-warning privacy-notice" id="jina-notice">
-                  <strong>Privacy Notice (INTAKE-4): </strong>
-                  <span>When Jina Reader is enabled, job posting URLs are transmitted to the third-party Jina service (r.jina.ai) to extract readable text. Do not enable this if you are applying through private links, internal portals, or confidential URLs.</span>
-                </div>
-              </div>
-
-              <div class="settings-section">
-                <h4 class="subsection-title">Export Settings (SPEC 14, SET-1, SET-2)</h4>
-                <div class="form-group">
-                  <label class="form-label">Export Directory (export.dir):</label>
-                  <input class="form-input" type="text" placeholder="~/.local/share/quire/exports" />
-                  <span class="form-hint">Directory where finalised PDF artifacts are copied. Defaults to <code>&lt;data_dir&gt;/exports</code>.</span>
-                </div>
-                <div class="form-group">
-                  <label class="form-label">Export Filename Pattern (export.filename):</label>
-                  <input class="form-input" type="text" value="{{full_name}} - {{company}} - {{role}}.pdf" />
-                  <span class="form-hint">Supported template placeholders: <code>{{full_name}}</code>, <code>{{company}}</code>, and <code>{{role}}</code>. Illegal filesystem characters will be sanitised to <code>-</code>.</span>
-                </div>
-              </div>
-
-              <div class="settings-actions">
-                <button class="btn btn-primary">Save Settings</button>
-                <button class="btn btn-secondary">Reset Defaults</button>
-              </div>
-            </div>
-          </div>
-        </section>
+        <section class="preview-screen" data-screen="settings" id="settings-screen-container"></section>
       </div>
     </main>
   </div>
 
-  <!-- Mock Modal (Add Application / Finalise Confirmation) -->
+  <!-- Shared Modal -->
   <div class="modal-backdrop" id="preview-modal" style="display: none;">
     <div class="modal-dialog" id="preview-modal-dialog">
       <div class="modal-header-flex">
         <h3 class="modal-title" id="modal-title">Modal</h3>
-        <button class="modal-close-btn" id="modal-close-btn">✕</button>
+        <button class="modal-close-btn" id="modal-close-btn" type="button" aria-label="Close">✕</button>
       </div>
       <div class="modal-body-content" id="modal-body"></div>
-      <div class="modal-footer">
-        <button class="btn btn-secondary" id="modal-cancel-btn">Cancel</button>
-        <button class="btn btn-primary" id="modal-confirm-btn">Confirm</button>
+      <div class="modal-footer" id="modal-footer">
+        <button class="btn btn-secondary" id="modal-cancel-btn" type="button">Cancel</button>
+        <button class="btn btn-primary" id="modal-confirm-btn" type="button">Confirm</button>
       </div>
     </div>
   </div>
+
+  <!-- Toast Stack -->
+  <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
   <!-- Preview-Only Collapsible Theme Lab -->
   <div class="theme-lab" id="theme-lab">
@@ -1063,30 +684,37 @@ Clara Vance</textarea>
       <div class="theme-lab-group">
         <span class="theme-lab-label">Paper</span>
         <div class="theme-lab-pills" data-attr="data-paper">
-          <button class="theme-lab-pill active" data-val="parchment">Parchment</button>
-          <button class="theme-lab-pill" data-val="warm-sand">Warm Sand</button>
-          <button class="theme-lab-pill" data-val="oat-linen">Oat Linen</button>
+          <button class="theme-lab-pill active" type="button" data-val="parchment">Parchment</button>
+          <button class="theme-lab-pill" type="button" data-val="warm-sand">Warm Sand</button>
+          <button class="theme-lab-pill" type="button" data-val="oat-linen">Oat Linen</button>
         </div>
       </div>
       <div class="theme-lab-group">
         <span class="theme-lab-label">Accent</span>
         <div class="theme-lab-pills" data-attr="data-ink">
-          <button class="theme-lab-pill active" data-val="lavender-haze">Lavender Haze</button>
-          <button class="theme-lab-pill" data-val="sage-ink">Sage Ink</button>
-          <button class="theme-lab-pill" data-val="terracotta">Terracotta</button>
+          <button class="theme-lab-pill active" type="button" data-val="lavender-haze">Lavender Haze</button>
+          <button class="theme-lab-pill" type="button" data-val="sage-ink">Sage Ink</button>
+          <button class="theme-lab-pill" type="button" data-val="terracotta">Terracotta</button>
         </div>
       </div>
       <div class="theme-lab-group">
         <span class="theme-lab-label">Headings</span>
         <div class="theme-lab-pills" data-attr="data-headings">
-          <button class="theme-lab-pill active" data-val="serif">Serif</button>
-          <button class="theme-lab-pill" data-val="sans">Sans</button>
+          <button class="theme-lab-pill active" type="button" data-val="serif">Serif</button>
+          <button class="theme-lab-pill" type="button" data-val="sans">Sans</button>
         </div>
       </div>
     </div>
   </div>
 
   <script>
+    "use strict";
+
+    // =========================================================================
+    // Quire Interactive Offline Demo — Pure Client-Side In-Memory Store
+    // Zero network requests, zero backend dependencies (INV-9).
+    // =========================================================================
+
     const TAB_META = {
       create: {
         title: "Create",
@@ -1110,16 +738,589 @@ Clara Vance</textarea>
       }
     };
 
-    let currentTab = "create";
-    let currentCreateMode = "generate";
+    const APP_STATUSES = ["new", "drafted", "sent", "interview", "offer", "rejected", "withdrawn"];
+
+    const DRIVER_META = {
+      claude: {
+        id: "claude",
+        shortLabel: "Claude",
+        fullLabel: "Claude Code (claude)",
+        badge: "Claude Code",
+        defaultModel: "claude-sonnet-4-5"
+      },
+      agy: {
+        id: "agy",
+        shortLabel: "agy",
+        fullLabel: "Antigravity CLI (agy)",
+        badge: "Antigravity CLI (agy)",
+        defaultModel: "gemini-2.5-pro"
+      }
+    };
+
+    const SAMPLE_RESUME_TEXT = `Clara Vance — Principal Systems Advisor (2024–2026)
+Advisory & Open-Source Maintainer — Edinburgh, UK
+
+• Authored an open-source zero-copy SQLite WAL inspector in Rust (1,800+ GitHub stars) adopted by 30+ local-first apps.
+• Audited Raft consensus recovery paths for two Series-B storage startups, eliminating split-brain edge cases under network partitions.
+• Skills: WebAssembly, eBPF, io_uring, Distributed Consensus`;
+
+    let idCounter = 100;
+    function nextId(prefix) {
+      idCounter += 1;
+      return `${prefix}-${idCounter}`;
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function slugify(str) {
+      return String(str || "")
+        .toLowerCase()
+        .trim()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "") || "tag";
+    }
+
+    function nowTimeShort() {
+      const d = new Date();
+      return d.toTimeString().slice(0, 5);
+    }
+
+    function nowTimeFull() {
+      const d = new Date();
+      return d.toTimeString().slice(0, 8);
+    }
+
+    function todayDate() {
+      return new Date().toISOString().slice(0, 10);
+    }
+
+    function nowIso() {
+      return new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+    }
+
+    function sanitiseFilename(name) {
+      return String(name || "cv.pdf").replace(/[<>:"/\\|?*]+/g, "-").replace(/\s+/g, " ").trim();
+    }
+
+    function formatExportFilename(pattern, profile, app) {
+      const raw = (pattern || "{{full_name}} - {{company}} - {{role}}.pdf")
+        .replace(/\{\{\s*full_name\s*\}\}/g, profile.full_name || "Candidate")
+        .replace(/\{\{\s*company\s*\}\}/g, app.company || "Company")
+        .replace(/\{\{\s*role\s*\}\}/g, app.role || "Role");
+      return sanitiseFilename(raw);
+    }
+
+    function createDefaultSettings() {
+      return {
+        driver: "claude",
+        model: "claude-sonnet-4-5",
+        claude_path: "",
+        agy_path: "",
+        timeout_secs: 300,
+        max_budget_usd: 1.0,
+        use_bare: true,
+        use_jina: true,
+        export_dir: "~/.local/share/quire/exports",
+        export_filename: "{{full_name}} - {{company}} - {{role}}.pdf"
+      };
+    }
+
+    function createInitialChatMessages() {
+      return [
+        {
+          id: nextId("msg"),
+          role: "user",
+          time: "17:42",
+          text: "Log a new application for Oxide Computer (Staff Systems Software Engineer) and draft a 1-page CV emphasizing our Rust WAL compaction and local-first storage work."
+        },
+        {
+          id: nextId("msg"),
+          role: "assistant",
+          time: "17:43",
+          text: "Done — I created the application for Oxide Computer and saved Draft v2 via Quire's MCP tools:\n\n• Selected 2 work entries and 5 verbatim highlights tagged `systems` and `local-first`.\n• Compiled with `classic-editorial` (1 page, 0 errors, 1 advisory warning on highlight density).\n• Drafted a concise outreach email referencing your WAL compaction benchmark.\n\nOpen Draft Review to inspect the 2x page preview and finalise when ready.",
+          updates: ["create_application(Oxide Computer)", "submit_draft(v2, 1 page)"],
+          actionAppId: "app-oxide"
+        }
+      ];
+    }
+
+    // Single Source of Truth Store
+    const store = {
+      activeDriver: "claude",
+      settings: createDefaultSettings(),
+      profile: {
+        full_name: "Clara Vance",
+        email: "clara.vance@fastmail.com",
+        phone: "+44 7700 900412",
+        location: "Edinburgh, UK (Remote / Hybrid)",
+        headline: "Staff Systems Engineer — Rust, Distributed Storage & Developer Tooling",
+        links: [
+          { id: "lnk-1", label: "GitHub", url: "https://github.com/claravance" },
+          { id: "lnk-2", label: "Writing & Notes", url: "https://claravance.dev/notes" },
+          { id: "lnk-3", label: "LinkedIn", url: "https://linkedin.com/in/clara-vance" }
+        ],
+        entries: [
+          {
+            id: "ent-1",
+            kind: "work",
+            title: "Staff Systems Engineer",
+            org: "Northbridge Telemetry",
+            location: "Edinburgh / Remote",
+            start: "2022-04",
+            end: "Present",
+            description: "Technical lead for the embedded ingestion engine and local-first query layer serving 420+ enterprise deployments.",
+            archived: false,
+            highlights: [
+              { id: "hl-1", body: "Re-architected the WAL compaction pipeline in Rust, cutting p99 write latency from 48 ms to 6.2 ms under 120k events/sec load." },
+              { id: "hl-2", body: "Designed a deterministic SQLite snapshot sync protocol used across 14,000 desktop clients with zero data-loss incidents over 24 months." },
+              { id: "hl-3", body: "Mentored 5 engineers across storage and CLI teams; instituted property-based testing that caught 19 edge-case crash bugs prior to GA." }
+            ]
+          },
+          {
+            id: "ent-2",
+            kind: "work",
+            title: "Senior Infrastructure Engineer",
+            org: "Kelpie Cloud",
+            location: "Glasgow, UK",
+            start: "2019-01",
+            end: "2022-03",
+            description: "Core storage and sandbox isolation engineer building NVMe block replication and fast developer build runners.",
+            archived: false,
+            highlights: [
+              { id: "hl-4", body: "Built zero-downtime NVMe volume migration tooling in Rust and Linux io_uring, moving 180 TB of live customer state without packet loss." },
+              { id: "hl-5", body: "Reduced cold-start times for internal build sandboxes by 64% via overlayfs image layering and static musl binaries." }
+            ]
+          }
+        ],
+        skills: [
+          { id: "sk-1", name: "Rust", category: "Languages" },
+          { id: "sk-2", name: "SQLite & WAL Internals", category: "Storage" },
+          { id: "sk-3", name: "Typst", category: "Tooling" },
+          { id: "sk-4", name: "Tokio / Async I/O", category: "Systems" },
+          { id: "sk-5", name: "PostgreSQL", category: "Storage" },
+          { id: "sk-6", name: "Linux Performance", category: "Systems" },
+          { id: "sk-7", name: "TypeScript", category: "Languages" },
+          { id: "sk-8", name: "CI / Release Engineering", category: "Infra" }
+        ],
+        tags: [
+          { id: "tg-1", label: "Systems Programming", slug: "systems" },
+          { id: "tg-2", label: "Local-First", slug: "local-first" },
+          { id: "tg-3", label: "Leadership", slug: "leadership" },
+          { id: "tg-4", label: "Developer Tools", slug: "devtools" },
+          { id: "tg-5", label: "Observability", slug: "observability" }
+        ]
+      },
+      templates: [
+        {
+          id: "tpl-classic",
+          name: "classic-editorial",
+          page_target: 1,
+          is_default: true,
+          built_in: true,
+          source: `#let cv = json.decode(sys.inputs.cv_json)
+#set page(paper: "a4", margin: (x: 16mm, y: 15mm))
+#set text(font: "Inter", size: 9.5pt, fill: rgb("#302f2c"))
+
+= #cv.profile.full_name
+#text(size: 8.5pt, fill: rgb("#5c5952"))[#cv.profile.location · #cv.profile.email]
+
+#for entry in cv.entries [
+  == #entry.title — #entry.org
+  #for hl in entry.highlights [
+    - #hl.body
+  ]
+]`
+        },
+        {
+          id: "tpl-two-page",
+          name: "compact-two-page",
+          page_target: 2,
+          is_default: false,
+          built_in: false,
+          source: `#let cv = json.decode(sys.inputs.cv_json)
+#set page(paper: "a4", margin: (x: 14mm, y: 14mm))
+#set text(font: "Inter", size: 9pt, fill: rgb("#302f2c"))
+
+= #cv.profile.full_name
+#text(size: 8.5pt, fill: rgb("#5c5952"))[#cv.profile.headline]
+
+#for entry in cv.entries [
+  === #entry.title @ #entry.org (#entry.start — #entry.end)
+  #for hl in entry.highlights [
+    - #hl.body
+  ]
+]`
+        }
+      ],
+      applications: [
+        {
+          id: "app-oxide",
+          company: "Oxide Computer",
+          role: "Staff Systems Software Engineer",
+          status: "drafted",
+          source_url: "https://oxide.computer/careers/staff-systems",
+          jd_text: "Design and implement Rust control-plane services, reliable storage paths, and hardware-software diagnostics for Oxide racks.",
+          created_at: "2026-11-29",
+          artifacts: [
+            {
+              id: "art-oxide-2",
+              version: 2,
+              state: "draft",
+              template_id: "tpl-classic",
+              created_at: "2026-11-29T17:42:32Z",
+              pages: 1,
+              warnings: [
+                {
+                  id: "warn-1",
+                  code: "HIGHLIGHT_DENSITY",
+                  title: "Compact Page Margin",
+                  message: "Page 1 is at 94% vertical fill; adding another highlight may overflow to page 2.",
+                  explanation: "Advisory only — you can still finalise this draft if the visual preview looks balanced.",
+                  dismissed: false
+                }
+              ],
+              email_to: "hiring@oxide.computer",
+              email_subject: "Application: Staff Systems Software Engineer — Clara Vance",
+              email_body: `Hello Oxide team,
+
+I've followed Oxide's work on co-designed hardware and Rust control-plane tooling for years, and I'm excited to apply for the Staff Systems Software Engineer role.
+
+Most recently at Northbridge Telemetry, I led the Rust WAL compaction rewrite (bringing p99 write latency from 48 ms down to 6.2 ms) and built our deterministic SQLite snapshot sync layer. I've attached a tailored 1-page CV with further details.
+
+Warm regards,
+Clara Vance`
+            }
+          ]
+        },
+        {
+          id: "app-zed",
+          company: "Zed Industries",
+          role: "Senior Rust Engineer — Collaboration",
+          status: "interview",
+          source_url: "https://zed.dev/jobs/rust-collaboration",
+          jd_text: "Build low-latency CRDT collaboration protocols, local-first state sync, and high-frame-rate Rust editor infrastructure.",
+          created_at: "2026-11-21",
+          artifacts: [
+            {
+              id: "art-zed-1",
+              version: 1,
+              state: "final",
+              template_id: "tpl-classic",
+              created_at: "2026-11-21T14:15:09Z",
+              pages: 1,
+              warnings: [],
+              email_to: "careers@zed.dev",
+              email_subject: "Application: Senior Rust Engineer — Collaboration — Clara Vance",
+              email_body: `Hello Zed team,
+
+I'm applying for the Senior Rust Engineer — Collaboration role. Over the last four years I've shipped deterministic SQLite snapshot sync to 14,000 desktop clients and built high-throughput Rust storage pipelines.
+
+I've attached a tailored 1-page CV and would love to chat about Zed's local-first collaboration roadmap.
+
+Best,
+Clara Vance`,
+              exported_filename: "Clara Vance - Zed Industries - Senior Rust Engineer — Collaboration.pdf"
+            }
+          ]
+        },
+        {
+          id: "app-turso",
+          company: "Turso",
+          role: "Principal Storage Engineer",
+          status: "sent",
+          source_url: "https://turso.tech/careers/principal-storage",
+          jd_text: "Advance libSQL/Limbo storage engine internals, WAL replication, deterministic simulation testing, and embedded performance.",
+          created_at: "2026-11-18",
+          artifacts: [
+            {
+              id: "art-turso-1",
+              version: 1,
+              state: "final",
+              template_id: "tpl-classic",
+              created_at: "2026-11-18T11:04:41Z",
+              pages: 1,
+              warnings: [],
+              email_to: "hiring@turso.tech",
+              email_subject: "Application: Principal Storage Engineer — Clara Vance",
+              email_body: `Hi Turso engineering team,
+
+SQLite and WAL internals have been the center of my engineering career. I'd love to bring my experience cutting p99 WAL compaction latency by 87% and running property-based crash testing to Turso's storage engine team.
+
+Warm regards,
+Clara Vance`,
+              exported_filename: "Clara Vance - Turso - Principal Storage Engineer.pdf"
+            }
+          ]
+        },
+        {
+          id: "app-linear",
+          company: "Linear",
+          role: "Sync Engine Engineer",
+          status: "new",
+          source_url: "https://linear.app/careers/sync-engine",
+          jd_text: "Evolve Linear's local-first sync engine, incremental delta snapshots, and client-side query performance at scale.",
+          created_at: "2026-12-01",
+          artifacts: []
+        },
+        {
+          id: "app-fly",
+          company: "Fly.io",
+          role: "Distributed Systems Engineer",
+          status: "offer",
+          source_url: "https://fly.io/jobs/distributed-systems",
+          jd_text: "Work on Rust microVM orchestration, NVMe volume migration, and global Anycast control planes.",
+          created_at: "2026-11-08",
+          artifacts: [
+            {
+              id: "art-fly-1",
+              version: 1,
+              state: "final",
+              template_id: "tpl-two-page",
+              created_at: "2026-11-08T09:20:00Z",
+              pages: 2,
+              warnings: [],
+              email_to: "jobs@fly.io",
+              email_subject: "Application: Distributed Systems Engineer — Clara Vance",
+              email_body: `Hello Fly.io team,
+
+At Kelpie Cloud I built zero-downtime NVMe volume migration in Rust/io_uring (180 TB live state moved) and cut sandbox cold starts by 64%. I'm excited to apply for the Distributed Systems Engineer role.
+
+Best,
+Clara Vance`,
+              exported_filename: "Clara Vance - Fly.io - Distributed Systems Engineer.pdf"
+            }
+          ]
+        }
+      ],
+      chatMessages: createInitialChatMessages()
+    };
+
+    // UI State
+    const ui = {
+      currentTab: "create",
+      currentCreateMode: "generate",
+      currentProfileSubtab: "profile",
+      selectedAppId: "app-oxide",
+      selectedTemplateId: "tpl-classic",
+      selectedArtifactId: "art-oxide-2",
+      editingTemplateId: "tpl-classic",
+      templateNotice: null,
+      editingEntryId: null,
+      addingEntry: false,
+      showArchivedEntries: false,
+      autofillText: "",
+      autofillRunning: false,
+      autofillTimer: null,
+      autofillBanner: null,
+      profileSaveBanner: null,
+      settingsSaveBanner: null,
+      copyBanner: null,
+      chatThinking: false,
+      chatTimer: null,
+      run: {
+        status: "completed", // idle | running | completed | cancelled
+        elapsed: 24,
+        stepIndex: 4,
+        steps: [
+          "Loading vault snapshot…",
+          "Calling claude via MCP…",
+          "Validating selection…",
+          "Rendering Typst PDF…"
+        ],
+        logs: [
+          { time: "17:42:08", text: "Spawned Claude Code with Quire MCP server (stdio)" },
+          { time: "17:42:11", text: "Tool call: get_application_context (Oxide Computer)" },
+          { time: "17:42:15", text: "Tool call: list_vault_entries (returned 2 entries, 5 verbatim highlights)" },
+          { time: "17:42:26", text: "Tool call: submit_draft — validated verbatim highlights, compiled PDF (1 page)" },
+          { time: "17:42:32", text: "Run finished cleanly (cost: $0.14)." }
+        ],
+        lastCreatedArtifactId: "art-oxide-2",
+        lastCreatedAppId: "app-oxide",
+        timers: [],
+        interval: null
+      }
+    };
+
+    // =========================================================================
+    // Toast & Modal Utilities
+    // =========================================================================
+
+    function showToast(message, variant = "info", durationMs = 4200) {
+      const stack = document.getElementById("toast-stack");
+      const el = document.createElement("div");
+      el.className = `toast-item toast-${variant}`;
+      el.innerHTML = `<span>${escapeHtml(message)}</span><button class="toast-close" type="button" aria-label="Dismiss">✕</button>`;
+      el.querySelector(".toast-close").addEventListener("click", () => el.remove());
+      stack.appendChild(el);
+      setTimeout(() => {
+        if (el.parentNode) el.remove();
+      }, durationMs);
+    }
+
+    let modalConfirmHandler = null;
+    const modalEl = document.getElementById("preview-modal");
+    const modalDialogEl = document.getElementById("preview-modal-dialog");
+
+    function closeModal() {
+      modalEl.style.display = "none";
+      modalConfirmHandler = null;
+    }
+
+    function openModal({ title, bodyHtml, confirmText = "Confirm", large = false, onConfirm }) {
+      modalDialogEl.className = large ? "modal-dialog modal-lg" : "modal-dialog";
+      document.getElementById("modal-title").textContent = title;
+      document.getElementById("modal-body").innerHTML = bodyHtml;
+      document.getElementById("modal-confirm-btn").textContent = confirmText;
+      modalConfirmHandler = onConfirm || null;
+      modalEl.style.display = "flex";
+    }
+
+    document.getElementById("modal-close-btn").addEventListener("click", closeModal);
+    document.getElementById("modal-cancel-btn").addEventListener("click", closeModal);
+    document.getElementById("modal-confirm-btn").addEventListener("click", () => {
+      if (modalConfirmHandler) {
+        const keepOpen = modalConfirmHandler();
+        if (keepOpen === true) return;
+      }
+      closeModal();
+    });
+    modalEl.addEventListener("click", (e) => {
+      if (e.target === modalEl) closeModal();
+    });
+
+    // =========================================================================
+    // Helpers for Store Lookups
+    // =========================================================================
+
+    function getAppById(appId) {
+      return store.applications.find((a) => a.id === appId) || store.applications[0] || null;
+    }
+
+    function getTemplateById(tplId) {
+      return store.templates.find((t) => t.id === tplId)
+        || store.templates.find((t) => t.is_default)
+        || store.templates[0]
+        || null;
+    }
+
+    function getLatestArtifact(app) {
+      if (!app || !app.artifacts || app.artifacts.length === 0) return null;
+      return app.artifacts[app.artifacts.length - 1];
+    }
+
+    function getSelectedArtifactContext() {
+      for (const app of store.applications) {
+        const found = app.artifacts.find((ar) => ar.id === ui.selectedArtifactId);
+        if (found) return { app, artifact: found };
+      }
+      const selectedApp = getAppById(ui.selectedAppId);
+      if (selectedApp && selectedApp.artifacts.length > 0) {
+        const latest = getLatestArtifact(selectedApp);
+        ui.selectedArtifactId = latest.id;
+        return { app: selectedApp, artifact: latest };
+      }
+      for (const app of store.applications) {
+        if (app.artifacts.length > 0) {
+          const latest = getLatestArtifact(app);
+          ui.selectedArtifactId = latest.id;
+          return { app, artifact: latest };
+        }
+      }
+      return { app: selectedApp, artifact: null };
+    }
+
+    function createDraftArtifactForApp(app, templateId) {
+      const tpl = getTemplateById(templateId || ui.selectedTemplateId);
+      const nextVersion = (app.artifacts.reduce((m, a) => Math.max(m, a.version), 0)) + 1;
+      const activeEntries = store.profile.entries.filter((e) => !e.archived);
+      const totalHighlights = activeEntries.reduce((sum, e) => sum + e.highlights.length, 0);
+      const warnings = [];
+      if (tpl && tpl.page_target === 1 && totalHighlights >= 5) {
+        warnings.push({
+          id: nextId("warn"),
+          code: "HIGHLIGHT_DENSITY",
+          title: "Compact Page Margin",
+          message: `Page 1 includes ${totalHighlights} verbatim highlights (94% fill); adding more may overflow to page 2.`,
+          explanation: "Advisory only — inspect the rendered CV sheet and finalise when balanced.",
+          dismissed: false
+        });
+      }
+      const domainGuess = slugify(app.company).replace(/-/g, "") + ".com";
+      const leadEntry = activeEntries[0];
+      const leadBullet = leadEntry && leadEntry.highlights[0]
+        ? leadEntry.highlights[0].body
+        : "shipping reliable, local-first Rust systems";
+
+      const artifact = {
+        id: nextId("art"),
+        version: nextVersion,
+        state: "draft",
+        template_id: tpl ? tpl.id : "tpl-classic",
+        created_at: nowIso(),
+        pages: tpl ? tpl.page_target : 1,
+        warnings,
+        email_to: `hiring@${domainGuess}`,
+        email_subject: `Application: ${app.role} — ${store.profile.full_name}`,
+        email_body: `Hello ${app.company} team,
+
+I'm excited to apply for the ${app.role} position. My background aligns closely with the role's focus, including: ${leadBullet}
+
+I've attached a tailored ${tpl ? tpl.page_target : 1}-page CV generated from my verified career vault using the ${tpl ? tpl.name : "classic-editorial"} template.
+
+Warm regards,
+${store.profile.full_name}`
+      };
+
+      app.artifacts.push(artifact);
+      return artifact;
+    }
+
+    // =========================================================================
+    // Driver Switcher Sync (Top Rail <-> Create <-> Chat <-> Auto-Fill <-> Settings)
+    // =========================================================================
+
+    function setActiveDriver(driverId, silent = false) {
+      if (!DRIVER_META[driverId]) return;
+      store.activeDriver = driverId;
+      store.settings.driver = driverId;
+      if (driverId === "agy" && store.settings.model.startsWith("claude")) {
+        store.settings.model = DRIVER_META.agy.defaultModel;
+      } else if (driverId === "claude" && !store.settings.model.startsWith("claude")) {
+        store.settings.model = DRIVER_META.claude.defaultModel;
+      }
+
+      document.querySelectorAll("#top-driver-switcher .driver-pill-btn").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.driver === driverId);
+      });
+
+      renderAll();
+      if (!silent) {
+        showToast(`Switched active driver to ${DRIVER_META[driverId].fullLabel}`, "info", 2600);
+      }
+    }
+
+    document.querySelectorAll("#top-driver-switcher .driver-pill-btn").forEach((btn) => {
+      btn.addEventListener("click", () => setActiveDriver(btn.dataset.driver));
+    });
+
+    // =========================================================================
+    // Navigation & Header Sync
+    // =========================================================================
 
     function syncCreateHeader() {
       const actionsEl = document.getElementById("header-actions");
       const btn = document.getElementById("create-templates-btn");
       const toolbar = document.getElementById("create-toolbar");
-      if (currentTab === "create") {
+      if (ui.currentTab === "create") {
         actionsEl.style.display = "flex";
-        if (currentCreateMode === "templates") {
+        if (ui.currentCreateMode === "templates") {
           document.getElementById("header-title").textContent = "Templates";
           document.getElementById("header-subtitle").textContent = "Customize Typst CV templates and target page counts with compile-time validation.";
           btn.textContent = "← Back to Create";
@@ -1136,7 +1337,7 @@ Clara Vance</textarea>
     }
 
     function setCreateMode(mode) {
-      currentCreateMode = mode;
+      ui.currentCreateMode = mode;
       document.querySelectorAll("#create-subnav .subnav-btn").forEach((b) => {
         b.classList.toggle("active", b.dataset.createMode === mode);
       });
@@ -1144,18 +1345,27 @@ Clara Vance</textarea>
         p.classList.toggle("active", p.dataset.createPanel === mode);
       });
       syncCreateHeader();
+      renderCreate();
     }
 
-    function openCreateMode(mode) {
+    function openCreateMode(mode, appId, artifactId) {
+      if (appId) ui.selectedAppId = appId;
+      if (artifactId) {
+        ui.selectedArtifactId = artifactId;
+      } else if (appId) {
+        const app = getAppById(appId);
+        const latest = getLatestArtifact(app);
+        if (latest) ui.selectedArtifactId = latest.id;
+      }
       switchTab("create");
       setCreateMode(mode);
     }
 
     function switchTab(tabId) {
-      if (tabId === "create" && currentTab === "create" && currentCreateMode === "templates") {
+      if (tabId === "create" && ui.currentTab === "create" && ui.currentCreateMode === "templates") {
         setCreateMode("generate");
       }
-      currentTab = tabId;
+      ui.currentTab = tabId;
       document.querySelectorAll("#nav-links .rail-icon-btn").forEach((btn) => {
         btn.classList.toggle("active", btn.dataset.tab === tabId);
       });
@@ -1168,6 +1378,18 @@ Clara Vance</textarea>
         document.getElementById("header-subtitle").textContent = meta.subtitle;
       }
       syncCreateHeader();
+      renderAll();
+    }
+
+    function setProfileSubtab(subtab) {
+      ui.currentProfileSubtab = subtab;
+      document.querySelectorAll("#vault-subnav .subnav-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.subtab === subtab);
+      });
+      document.querySelectorAll(".vault-subpanel").forEach((p) => {
+        p.classList.toggle("active", p.dataset.subpanel === subtab);
+      });
+      renderProfile();
     }
 
     document.querySelectorAll("#nav-links .rail-icon-btn").forEach((btn) => {
@@ -1179,94 +1401,1872 @@ Clara Vance</textarea>
     });
 
     document.getElementById("create-templates-btn").addEventListener("click", () => {
-      if (currentCreateMode === "templates") {
-        setCreateMode("generate");
-      } else {
-        setCreateMode("templates");
-      }
+      setCreateMode(ui.currentCreateMode === "templates" ? "generate" : "templates");
     });
 
-    // Vault subnav tabs
     document.querySelectorAll("#vault-subnav .subnav-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const sub = btn.dataset.subtab;
-        document.querySelectorAll("#vault-subnav .subnav-btn").forEach((b) => {
-          b.classList.toggle("active", b.dataset.subtab === sub);
-        });
-        document.querySelectorAll(".vault-subpanel").forEach((p) => {
-          p.classList.toggle("active", p.dataset.subpanel === sub);
+      btn.addEventListener("click", () => setProfileSubtab(btn.dataset.subtab));
+    });
+
+    // =========================================================================
+    // CREATE SCREEN: Generate, Draft Review, Templates
+    // =========================================================================
+
+    function clearRunTimers() {
+      ui.run.timers.forEach((t) => clearTimeout(t));
+      ui.run.timers = [];
+      if (ui.run.interval) {
+        clearInterval(ui.run.interval);
+        ui.run.interval = null;
+      }
+    }
+
+    function startSimulatedRun() {
+      if (ui.run.status === "running") return;
+      const app = getAppById(ui.selectedAppId);
+      const tpl = getTemplateById(ui.selectedTemplateId);
+      if (!app) {
+        showToast("Add an application first before generating a CV.", "warning");
+        return;
+      }
+
+      clearRunTimers();
+      const driver = DRIVER_META[store.activeDriver];
+      const activeEntries = store.profile.entries.filter((e) => !e.archived);
+      const totalHighlights = activeEntries.reduce((s, e) => s + e.highlights.length, 0);
+
+      ui.run.status = "running";
+      ui.run.elapsed = 0;
+      ui.run.stepIndex = 0;
+      ui.run.steps = [
+        "Loading vault snapshot…",
+        `Calling ${driver.id} via MCP…`,
+        "Validating selection…",
+        "Rendering Typst PDF…"
+      ];
+      ui.run.logs = [
+        { time: nowTimeFull(), text: `Spawned ${driver.fullLabel} with Quire MCP server (stdio)` },
+        { time: nowTimeFull(), text: `Loaded vault snapshot (${activeEntries.length} entries, ${totalHighlights} verbatim highlights)` }
+      ];
+      renderCreateGenerate();
+
+      ui.run.interval = setInterval(() => {
+        ui.run.elapsed += 1;
+        const timerEl = document.getElementById("run-elapsed-val");
+        if (timerEl) {
+          const mins = String(Math.floor(ui.run.elapsed / 60)).padStart(2, "0");
+          const secs = String(ui.run.elapsed % 60).padStart(2, "0");
+          timerEl.textContent = `${mins}:${secs}`;
+        }
+      }, 1000);
+
+      ui.run.timers.push(setTimeout(() => {
+        if (ui.run.status !== "running") return;
+        ui.run.stepIndex = 1;
+        ui.run.logs.push({ time: nowTimeFull(), text: `Tool call: get_application_context (${app.company} — ${app.role})` });
+        ui.run.logs.push({ time: nowTimeFull(), text: `Tool call: list_vault_entries via ${driver.id} MCP bridge` });
+        renderCreateGenerate();
+      }, 850));
+
+      ui.run.timers.push(setTimeout(() => {
+        if (ui.run.status !== "running") return;
+        ui.run.stepIndex = 2;
+        ui.run.logs.push({ time: nowTimeFull(), text: `Validating verbatim highlights (INV-2) and JSON payload (INV-3)…` });
+        renderCreateGenerate();
+      }, 1750));
+
+      ui.run.timers.push(setTimeout(() => {
+        if (ui.run.status !== "running") return;
+        ui.run.stepIndex = 3;
+        ui.run.logs.push({ time: nowTimeFull(), text: `Compiling embedded Typst template "${tpl ? tpl.name : "classic-editorial"}" (${tpl ? tpl.page_target : 1}p target)…` });
+        renderCreateGenerate();
+      }, 2550));
+
+      ui.run.timers.push(setTimeout(() => {
+        if (ui.run.status !== "running") return;
+        clearRunTimers();
+        const artifact = createDraftArtifactForApp(app, tpl ? tpl.id : null);
+        ui.run.status = "completed";
+        ui.run.stepIndex = 4;
+        ui.run.lastCreatedArtifactId = artifact.id;
+        ui.run.lastCreatedAppId = app.id;
+        ui.selectedArtifactId = artifact.id;
+        ui.run.logs.push({ time: nowTimeFull(), text: `Saved Draft v${artifact.version} (${artifact.pages} page, ${artifact.warnings.length} warning).` });
+        showToast(`Draft v${artifact.version} generated for ${app.company}!`, "success");
+        renderApplications();
+        setCreateMode("review");
+      }, 3350));
+    }
+
+    function cancelSimulatedRun() {
+      if (ui.run.status !== "running") return;
+      clearRunTimers();
+      ui.run.status = "cancelled";
+      ui.run.logs.push({ time: nowTimeFull(), text: "Run cancelled by user — child process terminated cleanly." });
+      showToast("CV generation cancelled.", "warning");
+      renderCreateGenerate();
+    }
+
+    function renderCreateGenerate() {
+      const container = document.getElementById("create-generate-panel");
+      const appOptions = store.applications.map((a) =>
+        `<option value="${escapeHtml(a.id)}" ${a.id === ui.selectedAppId ? "selected" : ""}>${escapeHtml(a.company)} — ${escapeHtml(a.role)} (${escapeHtml(a.status)})</option>`
+      ).join("");
+
+      const tplOptions = store.templates.map((t) =>
+        `<option value="${escapeHtml(t.id)}" ${t.id === ui.selectedTemplateId ? "selected" : ""}>${escapeHtml(t.name)} (${t.page_target}p${t.is_default ? " · default" : ""})</option>`
+      ).join("");
+
+      const mins = String(Math.floor(ui.run.elapsed / 60)).padStart(2, "0");
+      const secs = String(ui.run.elapsed % 60).padStart(2, "0");
+
+      let statusText = "Ready";
+      let statusClass = "text-muted";
+      if (ui.run.status === "running") {
+        statusText = `Running (${ui.run.steps[ui.run.stepIndex] || "Working…"})`;
+        statusClass = "text-info";
+      } else if (ui.run.status === "completed") {
+        const lastApp = getAppById(ui.run.lastCreatedAppId);
+        const lastArt = lastApp ? lastApp.artifacts.find((a) => a.id === ui.run.lastCreatedArtifactId) : null;
+        statusText = lastArt ? `Completed (Draft v${lastArt.version} saved)` : "Completed";
+        statusClass = "text-success";
+      } else if (ui.run.status === "cancelled") {
+        statusText = "Cancelled";
+        statusClass = "text-warning";
+      }
+
+      const stepsHtml = ui.run.steps.map((label, idx) => {
+        let cls = "";
+        let icon = "○";
+        if (ui.run.status === "cancelled" && idx === ui.run.stepIndex) {
+          cls = "cancelled";
+          icon = "✕";
+        } else if (idx < ui.run.stepIndex) {
+          cls = "done";
+          icon = "✓";
+        } else if (ui.run.status === "running" && idx === ui.run.stepIndex) {
+          cls = "active";
+          icon = "…";
+        }
+        return `<div class="run-step-pill ${cls}"><span class="run-step-icon">${icon}</span><span>${escapeHtml(label)}</span></div>`;
+      }).join("");
+
+      const logsHtml = ui.run.logs.map((l) =>
+        `<div class="console-line"><span class="console-time font-mono">${escapeHtml(l.time)}</span><span class="console-desc">${escapeHtml(l.text)}</span></div>`
+      ).join("");
+
+      const lastApp = getAppById(ui.run.lastCreatedAppId);
+      const lastArt = lastApp ? lastApp.artifacts.find((a) => a.id === ui.run.lastCreatedArtifactId) : null;
+
+      container.innerHTML = `
+        <div class="run-screen-view">
+          <div class="card run-config-card">
+            <h3 class="card-title">Compose Tailored Draft</h3>
+            <div class="run-controls-row">
+              <div class="form-group app-selector-group">
+                <label class="form-label">Target Application</label>
+                <select class="form-input" id="gen-app-select" ${ui.run.status === "running" ? "disabled" : ""}>${appOptions}</select>
+              </div>
+              <div class="form-group" style="min-width: 190px; margin-bottom: 0;">
+                <label class="form-label">Template</label>
+                <select class="form-input" id="gen-tpl-select" ${ui.run.status === "running" ? "disabled" : ""}>${tplOptions}</select>
+              </div>
+              <div class="form-group" style="min-width: 195px; margin-bottom: 0;">
+                <label class="form-label">Agent Driver</label>
+                <select class="form-input" id="gen-driver-select" ${ui.run.status === "running" ? "disabled" : ""}>
+                  <option value="claude" ${store.activeDriver === "claude" ? "selected" : ""}>Claude Code (claude)</option>
+                  <option value="agy" ${store.activeDriver === "agy" ? "selected" : ""}>Antigravity CLI (agy)</option>
+                </select>
+              </div>
+              <div class="run-buttons-group">
+                ${ui.run.status === "running"
+                  ? `<button class="btn btn-danger" type="button" id="gen-cancel-btn">Cancel</button>`
+                  : `<button class="btn btn-primary btn-start-run" type="button" id="gen-start-btn">Generate CV</button>`
+                }
+              </div>
+            </div>
+            <div class="run-steps-list">${stepsHtml}</div>
+          </div>
+
+          <div class="run-status-bar">
+            <div class="status-indicator-col">
+              <span class="status-label">Status:</span>
+              <span class="status-val ${statusClass}">${escapeHtml(statusText)}</span>
+            </div>
+            <div class="elapsed-timer-col">
+              <span class="timer-label">Elapsed:</span>
+              <span class="timer-val font-mono" id="run-elapsed-val">${mins}:${secs}</span>
+            </div>
+          </div>
+
+          ${ui.run.status === "completed" && lastArt && lastApp ? `
+            <div class="alert-banner alert-success outcome-banner">
+              <div class="outcome-text">
+                <strong>Draft v${lastArt.version} ready for ${escapeHtml(lastApp.company)}!</strong> Rendered ${lastArt.pages} page${lastArt.pages === 1 ? "" : "s"} with ${lastArt.warnings.filter((w) => !w.dismissed).length} advisory warning${lastArt.warnings.filter((w) => !w.dismissed).length === 1 ? "" : "s"}.
+              </div>
+              <button class="btn btn-secondary btn-sm" type="button" id="gen-open-review-btn">Open Draft Review →</button>
+            </div>
+          ` : ""}
+
+          ${ui.run.status === "cancelled" ? `
+            <div class="alert-banner alert-warning outcome-banner">
+              <div class="outcome-text">
+                <strong>Generation cancelled.</strong> No partial draft was saved to your vault.
+              </div>
+            </div>
+          ` : ""}
+
+          <div class="card event-stream-card">
+            <h3 class="card-title">Agent Activity Log</h3>
+            <div class="console-log-container">${logsHtml}</div>
+          </div>
+        </div>
+      `;
+
+      const appSel = document.getElementById("gen-app-select");
+      if (appSel) appSel.addEventListener("change", (e) => { ui.selectedAppId = e.target.value; });
+
+      const tplSel = document.getElementById("gen-tpl-select");
+      if (tplSel) tplSel.addEventListener("change", (e) => { ui.selectedTemplateId = e.target.value; });
+
+      const drvSel = document.getElementById("gen-driver-select");
+      if (drvSel) drvSel.addEventListener("change", (e) => setActiveDriver(e.target.value));
+
+      const startBtn = document.getElementById("gen-start-btn");
+      if (startBtn) startBtn.addEventListener("click", startSimulatedRun);
+
+      const cancelBtn = document.getElementById("gen-cancel-btn");
+      if (cancelBtn) cancelBtn.addEventListener("click", cancelSimulatedRun);
+
+      const openRevBtn = document.getElementById("gen-open-review-btn");
+      if (openRevBtn && lastApp && lastArt) {
+        openRevBtn.addEventListener("click", () => openCreateMode("review", lastApp.id, lastArt.id));
+      }
+    }
+
+    function copyTextWithFeedback(text, buttonEl, noticeMsg) {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        navigator.clipboard.writeText(text).catch(() => {});
+      }
+      ui.copyBanner = noticeMsg;
+      const orig = buttonEl.textContent;
+      buttonEl.textContent = "Copied!";
+      buttonEl.disabled = true;
+      const bannerEl = document.getElementById("copy-banner");
+      const bannerTextEl = document.getElementById("copy-banner-text");
+      if (bannerEl && bannerTextEl) {
+        bannerTextEl.textContent = noticeMsg;
+        bannerEl.style.display = "block";
+      }
+      setTimeout(() => {
+        if (buttonEl.isConnected) {
+          buttonEl.textContent = orig;
+          buttonEl.disabled = false;
+        }
+      }, 1500);
+    }
+
+    function renderMockCvSheet(tpl) {
+      const p = store.profile;
+      const metaParts = [];
+      if (p.location) metaParts.push(p.location);
+      if (p.email) metaParts.push(p.email);
+      if (p.phone) metaParts.push(p.phone);
+      p.links.slice(0, 2).forEach((l) => metaParts.push(l.url.replace(/^https?:\/\//, "")));
+
+      const activeEntries = p.entries.filter((e) => !e.archived);
+      const entriesHtml = activeEntries.length === 0
+        ? `<p style="font-family: var(--font-sans); font-size: 11.5px; color: #5c5952;">No active entries yet — add experience in the Profile tab.</p>`
+        : activeEntries.map((entry) => `
+            <div class="mock-cv-role-line">
+              <span>${escapeHtml(entry.title)} — ${escapeHtml(entry.org)}</span>
+              <span class="mock-cv-dates">${escapeHtml(entry.start)} — ${escapeHtml(entry.end || "Present")}</span>
+            </div>
+            ${entry.highlights.length > 0 ? `
+              <ul class="mock-cv-bullets">
+                ${entry.highlights.map((h) => `<li>${escapeHtml(h.body)}</li>`).join("")}
+              </ul>
+            ` : ""}
+          `).join("");
+
+      // Group skills by category
+      const byCat = {};
+      p.skills.forEach((s) => {
+        const cat = s.category || "Core";
+        if (!byCat[cat]) byCat[cat] = [];
+        byCat[cat].push(s.name);
+      });
+      const skillsSummary = Object.entries(byCat)
+        .map(([cat, names]) => `<strong>${escapeHtml(cat)}:</strong> ${escapeHtml(names.join(", "))}`)
+        .join(" · ");
+
+      return `
+        <div class="mock-cv-sheet">
+          <div class="mock-cv-name">${escapeHtml(p.full_name || "Unnamed Candidate")}</div>
+          ${p.headline ? `<div class="mock-cv-headline">${escapeHtml(p.headline)}</div>` : ""}
+          <div class="mock-cv-meta">${escapeHtml(metaParts.join(" · "))}</div>
+
+          <div class="mock-cv-section">
+            <div class="mock-cv-section-title">Experience &amp; Projects</div>
+            ${entriesHtml}
+          </div>
+
+          <div class="mock-cv-section">
+            <div class="mock-cv-section-title">Selected Skills</div>
+            <div class="mock-cv-skills">${skillsSummary || "Add skills in the Profile tab."}</div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderCreateReview() {
+      const container = document.getElementById("create-review-panel");
+      const { app, artifact } = getSelectedArtifactContext();
+
+      if (!app || !artifact) {
+        container.innerHTML = `
+          <div class="card">
+            <h3 class="card-title">No Draft Selected</h3>
+            <p class="card-subtitle">Generate a CV draft first to inspect the 2x page preview, warnings, and outreach email.</p>
+            <button class="btn btn-primary btn-sm" type="button" id="review-goto-gen-btn">Go to Generate →</button>
+          </div>
+        `;
+        const btn = document.getElementById("review-goto-gen-btn");
+        if (btn) btn.addEventListener("click", () => setCreateMode("generate"));
+        return;
+      }
+
+      const tpl = getTemplateById(artifact.template_id);
+      const isFinal = artifact.state === "final";
+      const activeWarnings = artifact.warnings.filter((w) => !w.dismissed);
+
+      // Build selector of all artifacts across applications
+      const allArtifactOptions = [];
+      store.applications.forEach((a) => {
+        a.artifacts.forEach((ar) => {
+          allArtifactOptions.push(
+            `<option value="${escapeHtml(ar.id)}" ${ar.id === artifact.id ? "selected" : ""}>${escapeHtml(a.company)} — v${ar.version} (${escapeHtml(ar.state)})</option>`
+          );
         });
       });
-    });
 
-    // Applications status dropdown styling
-    function updateStatusClass(sel) {
-      sel.className = "status-select status-" + sel.value;
-    }
+      const mailtoHref = `mailto:${encodeURIComponent(artifact.email_to || "")}?subject=${encodeURIComponent(artifact.email_subject || "")}&body=${encodeURIComponent(artifact.email_body || "")}`;
 
-    // Draft Review copy feedback
-    function showCopyNotice(msg) {
-      const banner = document.getElementById("copy-banner");
-      document.getElementById("copy-banner-text").textContent = msg;
-      banner.style.display = "block";
-    }
+      const warningsHtml = artifact.warnings.length === 0
+        ? `<p class="text-muted" style="font-size: 13px;">Zero warnings — layout and verbatim checks passed cleanly.</p>`
+        : artifact.warnings.map((w) => `
+            <div class="warning-item interactive ${w.dismissed ? "dismissed" : ""}" data-warn-id="${escapeHtml(w.id)}">
+              <div class="warning-badge">${escapeHtml(w.code)}</div>
+              <div class="warning-content">
+                <strong>${escapeHtml(w.title)}${w.dismissed ? " (Acknowledged)" : ""}</strong>
+                <p class="warning-message">${escapeHtml(w.message)}</p>
+                <p class="warning-explanation">${escapeHtml(w.explanation)}</p>
+                <div class="warning-actions-row">
+                  <span class="font-mono font-xs text-muted">${w.dismissed ? "Dismissed for this review" : "Advisory — click to acknowledge"}</span>
+                  <button class="btn btn-secondary btn-xs" type="button" data-toggle-warn="${escapeHtml(w.id)}">${w.dismissed ? "Restore" : "Acknowledge"}</button>
+                </div>
+              </div>
+            </div>
+          `).join("");
 
-    // Settings Jina privacy notice toggle
-    const jinaCheckbox = document.getElementById("jina-checkbox");
-    const jinaNotice = document.getElementById("jina-notice");
-    jinaCheckbox.addEventListener("change", () => {
-      jinaNotice.style.display = jinaCheckbox.checked ? "block" : "none";
-    });
+      container.innerHTML = `
+        <div class="draft-review-view">
+          <div class="review-layout">
+            <div class="review-artifact-bar">
+              <div class="review-selector-group">
+                <label class="form-label" style="margin: 0;">Viewing Artifact:</label>
+                <select class="form-input" id="review-artifact-select" style="width: auto; min-width: 260px;">${allArtifactOptions.join("")}</select>
+              </div>
+              <span class="badge badge-kind">Template: ${escapeHtml(tpl ? tpl.name : "classic-editorial")}</span>
+            </div>
 
-    // Chat composer mock send
-    document.getElementById("chat-send-btn").addEventListener("click", () => {
-      const input = document.getElementById("chat-input");
-      const text = input.value.trim();
-      if (!text) return;
-      const list = document.getElementById("chat-messages-list");
-      const row = document.createElement("div");
-      row.className = "chat-bubble-row user";
-      row.innerHTML = `<div class="chat-bubble user"><div class="chat-bubble-meta"><span class="chat-bubble-role">You</span><span class="chat-bubble-time">now</span></div><div class="chat-bubble-content"></div></div>`;
-      row.querySelector(".chat-bubble-content").textContent = text;
-      list.appendChild(row);
-      input.value = "";
-    });
+            <header class="review-header-bar">
+              <div class="artifact-meta-headline">
+                <h2>${escapeHtml(app.company)} — ${escapeHtml(app.role)}</h2>
+                <div class="badges-row">
+                  <span class="badge ${isFinal ? "final" : "draft"}">${isFinal ? "FINAL" : "DRAFT"} v${artifact.version}</span>
+                  <span class="meta-text">Created: ${escapeHtml(artifact.created_at)}</span>
+                  ${artifact.exported_filename ? `<span class="meta-text font-mono">Exported: ${escapeHtml(artifact.exported_filename)}</span>` : ""}
+                </div>
+              </div>
+              <div class="review-actions">
+                ${isFinal
+                  ? `<button class="btn btn-secondary" type="button" id="review-reexport-btn">Export Copy</button>`
+                  : `<button class="btn btn-primary btn-finalise" type="button" id="open-finalise-btn">Finalise &amp; Export</button>`
+                }
+              </div>
+            </header>
 
-    // Modal helpers
-    const modal = document.getElementById("preview-modal");
-    const modalDialog = document.getElementById("preview-modal-dialog");
-    const closeModal = () => { modal.style.display = "none"; };
-    document.getElementById("modal-close-btn").addEventListener("click", closeModal);
-    document.getElementById("modal-cancel-btn").addEventListener("click", closeModal);
-    document.getElementById("modal-confirm-btn").addEventListener("click", closeModal);
+            <div class="alert-banner alert-info" id="copy-banner" style="display: ${ui.copyBanner ? "block" : "none"};">
+              <span id="copy-banner-text">${escapeHtml(ui.copyBanner || "")}</span>
+            </div>
 
-    document.getElementById("open-add-app-btn").addEventListener("click", () => {
-      modalDialog.className = "modal-dialog modal-lg";
-      document.getElementById("modal-title").textContent = "New Application: Step 1 (Input)";
-      document.getElementById("modal-body").innerHTML = `
-        <div class="form-row-2col">
-          <div class="form-group"><label>Company Name *</label><input class="input-field" placeholder="e.g. Oxide Computer" /></div>
-          <div class="form-group"><label>Role / Title *</label><input class="input-field" placeholder="e.g. Staff Systems Engineer" /></div>
+            <div class="review-columns">
+              <section class="previews-column">
+                <h3 class="section-title">CV Preview (${artifact.pages} page${artifact.pages === 1 ? "" : "s"} · Live Profile Sync)</h3>
+                <div class="preview-images-list">
+                  <div class="page-preview-wrapper">
+                    <div class="page-number-tag">Page 1 of ${artifact.pages}</div>
+                    ${renderMockCvSheet(tpl)}
+                  </div>
+                </div>
+              </section>
+
+              <section class="details-column">
+                <div class="card warnings-card">
+                  <h3 class="card-title ${activeWarnings.length > 0 ? "text-warning" : "text-success"}">Warnings (${activeWarnings.length})</h3>
+                  <div class="warnings-list">${warningsHtml}</div>
+                </div>
+
+                <div class="card email-card">
+                  <div class="card-header-flex">
+                    <h3 class="card-title">Outreach Email Draft</h3>
+                    <div class="email-actions-flex">
+                      <a href="${mailtoHref}" class="btn btn-secondary btn-sm">Open in Email Client (mailto:)</a>
+                    </div>
+                  </div>
+
+                  <div class="form-group">
+                    <div class="label-with-copy">
+                      <label>Subject</label>
+                      <button class="copy-btn" type="button" id="copy-subject-btn">Copy Subject</button>
+                    </div>
+                    <input type="text" class="input-field text-readonly" readonly value="${escapeHtml(artifact.email_subject)}" />
+                  </div>
+
+                  <div class="form-group">
+                    <div class="label-with-copy">
+                      <label>Body</label>
+                      <button class="copy-btn" type="button" id="copy-body-btn">Copy Body</button>
+                    </div>
+                    <textarea class="textarea-field text-readonly email-body-area" rows="8" readonly>${escapeHtml(artifact.email_body)}</textarea>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </div>
         </div>
-        <div class="form-group"><label>Source URL (optional)</label><input class="input-field" placeholder="https://oxide.computer/careers/..." /></div>
-        <div class="form-group"><label>Job Description *</label><textarea class="textarea-field" rows="5" placeholder="Paste job description text..."></textarea></div>
       `;
-      document.getElementById("modal-confirm-btn").textContent = "Review & Confirm →";
-      modal.style.display = "flex";
-    });
 
-    document.getElementById("open-finalise-btn").addEventListener("click", () => {
-      modalDialog.className = "modal-dialog";
-      document.getElementById("modal-title").textContent = "Finalise Draft v2?";
-      document.getElementById("modal-body").innerHTML = `
-        <p class="warning-lead">This action is permanent and marks the artifact immutable (INV-5).</p>
-        <p>Quire will export <code>Clara-Vance-Oxide-Computer-Staff-Systems-Software-Engineer.pdf</code> to your configured export directory.</p>
+      document.getElementById("review-artifact-select").addEventListener("change", (e) => {
+        ui.selectedArtifactId = e.target.value;
+        ui.copyBanner = null;
+        renderCreateReview();
+      });
+
+      document.getElementById("copy-subject-btn").addEventListener("click", (e) => {
+        copyTextWithFeedback(artifact.email_subject, e.currentTarget, "Copied email subject to clipboard.");
+      });
+
+      document.getElementById("copy-body-btn").addEventListener("click", (e) => {
+        copyTextWithFeedback(artifact.email_body, e.currentTarget, `Copied email body to clipboard (${artifact.email_body.length} characters).`);
+      });
+
+      container.querySelectorAll("[data-toggle-warn]").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const wid = btn.dataset.toggleWarn;
+          const w = artifact.warnings.find((item) => item.id === wid);
+          if (w) {
+            w.dismissed = !w.dismissed;
+            renderCreateReview();
+          }
+        });
+      });
+
+      const finaliseBtn = document.getElementById("open-finalise-btn");
+      if (finaliseBtn) {
+        finaliseBtn.addEventListener("click", () => {
+          const filename = formatExportFilename(store.settings.export_filename, store.profile, app);
+          openModal({
+            title: `Finalise Draft v${artifact.version}?`,
+            confirmText: "Finalise & Export PDF",
+            bodyHtml: `
+              <p class="warning-lead">This action is permanent and marks the artifact immutable (INV-5).</p>
+              <p style="margin-top: 8px;">Quire will export <code>${escapeHtml(filename)}</code> to <code>${escapeHtml(store.settings.export_dir || "~/.local/share/quire/exports")}</code> and set <strong>${escapeHtml(app.company)}</strong> status to <code>drafted</code>.</p>
+            `,
+            onConfirm: () => {
+              artifact.state = "final";
+              artifact.exported_filename = filename;
+              app.status = "drafted";
+              showToast(`Exported ${filename}`, "success", 5200);
+              renderCreateReview();
+              renderApplications();
+            }
+          });
+        });
+      }
+
+      const reexportBtn = document.getElementById("review-reexport-btn");
+      if (reexportBtn) {
+        reexportBtn.addEventListener("click", () => {
+          const filename = artifact.exported_filename || formatExportFilename(store.settings.export_filename, store.profile, app);
+          showToast(`Exported copy: ${filename}`, "success", 4200);
+        });
+      }
+    }
+
+    function renderCreateTemplates() {
+      const container = document.getElementById("create-templates-panel");
+      let activeTpl = store.templates.find((t) => t.id === ui.editingTemplateId) || store.templates[0];
+      ui.editingTemplateId = activeTpl.id;
+
+      const listHtml = store.templates.map((t) => `
+        <div class="template-list-item ${t.id === activeTpl.id ? "active" : ""}" data-tpl-id="${escapeHtml(t.id)}">
+          <div class="template-item-top">
+            <span class="template-name">${escapeHtml(t.name)}</span>
+            ${t.is_default ? `<span class="badge badge-kind">default</span>` : ""}
+          </div>
+          <span class="template-meta">Target: ${t.page_target} page${t.page_target === 1 ? "" : "s"} · ${t.built_in ? "Built-in" : "Custom"}</span>
+        </div>
+      `).join("");
+
+      container.innerHTML = `
+        <div class="templates-screen">
+          <div class="templates-layout">
+            <div class="templates-sidebar">
+              <div class="templates-sidebar-header" style="display: flex; justify-content: space-between; align-items: center;">
+                <h3>Templates (${store.templates.length})</h3>
+                <button class="btn btn-secondary btn-xs" type="button" id="tpl-new-btn">+ New</button>
+              </div>
+              <div class="templates-nav-list">${listHtml}</div>
+            </div>
+
+            <div class="template-editor-pane">
+              <div class="editor-header-bar">
+                <div class="editor-header-left">
+                  <h2>${escapeHtml(activeTpl.name)}</h2>
+                  <span class="badge badge-kind">${activeTpl.page_target} page target</span>
+                  ${activeTpl.is_default ? `<span class="badge final">Default</span>` : ""}
+                </div>
+                <div class="editor-header-actions">
+                  ${!activeTpl.is_default ? `<button class="btn btn-secondary btn-sm" type="button" id="tpl-set-default-btn">Set Default</button>` : ""}
+                  <button class="btn btn-secondary btn-sm" type="button" id="tpl-validate-btn">Validate &amp; Preview</button>
+                  <button class="btn btn-primary btn-sm" type="button" id="tpl-save-btn">Save Template</button>
+                </div>
+              </div>
+
+              ${ui.templateNotice ? `
+                <div class="alert-banner alert-${ui.templateNotice.type}" style="margin-bottom: 12px;">
+                  ${escapeHtml(ui.templateNotice.text)}
+                </div>
+              ` : ""}
+
+              <div class="form-row-2col" style="margin-bottom: 12px;">
+                <div class="form-group">
+                  <label class="form-label">Template Name</label>
+                  <input type="text" class="input-field" id="tpl-name-input" value="${escapeHtml(activeTpl.name)}" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Target Page Count</label>
+                  <select class="form-input" id="tpl-pages-select">
+                    <option value="1" ${activeTpl.page_target === 1 ? "selected" : ""}>1 page</option>
+                    <option value="2" ${activeTpl.page_target === 2 ? "selected" : ""}>2 pages</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="source-editor-group">
+                <label class="form-label">Typst Source (data passed via sys.inputs.cv_json — INV-3)</label>
+                <textarea class="typst-editor form-textarea" id="tpl-source-input" rows="12">${escapeHtml(activeTpl.source)}</textarea>
+              </div>
+            </div>
+          </div>
+        </div>
       `;
-      document.getElementById("modal-confirm-btn").textContent = "Finalise & Export PDF";
-      modal.style.display = "flex";
-    });
 
-    // Theme Lab toggle & variant switching
+      container.querySelectorAll("[data-tpl-id]").forEach((item) => {
+        item.addEventListener("click", () => {
+          ui.editingTemplateId = item.dataset.tplId;
+          ui.selectedTemplateId = item.dataset.tplId;
+          ui.templateNotice = null;
+          renderCreateTemplates();
+        });
+      });
+
+      document.getElementById("tpl-new-btn").addEventListener("click", () => {
+        const newTpl = {
+          id: nextId("tpl"),
+          name: `custom-layout-${store.templates.length + 1}`,
+          page_target: 1,
+          is_default: false,
+          built_in: false,
+          source: `#let cv = json.decode(sys.inputs.cv_json)\n#set page(paper: "a4", margin: (x: 15mm, y: 15mm))\n#set text(font: "Inter", size: 9.5pt, fill: rgb("#302f2c"))\n\n= #cv.profile.full_name\n`
+        };
+        store.templates.push(newTpl);
+        ui.editingTemplateId = newTpl.id;
+        ui.selectedTemplateId = newTpl.id;
+        ui.templateNotice = { type: "info", text: `Created new custom template "${newTpl.name}".` };
+        renderCreateTemplates();
+      });
+
+      const setDefBtn = document.getElementById("tpl-set-default-btn");
+      if (setDefBtn) {
+        setDefBtn.addEventListener("click", () => {
+          store.templates.forEach((t) => { t.is_default = (t.id === activeTpl.id); });
+          ui.selectedTemplateId = activeTpl.id;
+          ui.templateNotice = { type: "success", text: `"${activeTpl.name}" is now the default template.` };
+          showToast(`Default template set to ${activeTpl.name}`, "success");
+          renderCreateTemplates();
+        });
+      }
+
+      document.getElementById("tpl-validate-btn").addEventListener("click", () => {
+        const src = document.getElementById("tpl-source-input").value;
+        if (!src.includes("sys.inputs.cv_json")) {
+          ui.templateNotice = { type: "warning", text: "Validation warning (INV-3): Template should read profile data from sys.inputs.cv_json." };
+        } else {
+          ui.templateNotice = { type: "success", text: `Typst validation passed cleanly (${document.getElementById("tpl-pages-select").value}p target, 0 compile errors).` };
+        }
+        renderCreateTemplates();
+      });
+
+      document.getElementById("tpl-save-btn").addEventListener("click", () => {
+        const nameVal = document.getElementById("tpl-name-input").value.trim();
+        const pagesVal = parseInt(document.getElementById("tpl-pages-select").value, 10) || 1;
+        const srcVal = document.getElementById("tpl-source-input").value;
+        if (!nameVal) {
+          ui.templateNotice = { type: "warning", text: "Template name cannot be empty." };
+          renderCreateTemplates();
+          return;
+        }
+        activeTpl.name = nameVal;
+        activeTpl.page_target = pagesVal;
+        activeTpl.source = srcVal;
+        ui.selectedTemplateId = activeTpl.id;
+        ui.templateNotice = { type: "success", text: `Saved template "${activeTpl.name}" (${pagesVal} page target).` };
+        showToast(`Saved template "${activeTpl.name}"`, "success");
+        renderCreateTemplates();
+        renderCreateGenerate();
+      });
+    }
+
+    function renderCreate() {
+      renderCreateGenerate();
+      renderCreateReview();
+      renderCreateTemplates();
+    }
+
+    // =========================================================================
+    // PROFILE SCREEN: Basic Info & Links, Entries & Highlights, Skills, Tags, Auto-Fill
+    // =========================================================================
+
+    function renderProfileBasic() {
+      const container = document.getElementById("profile-basic-panel");
+      const p = store.profile;
+
+      const linksHtml = p.links.length === 0
+        ? `<p class="text-muted" style="font-size: 13px; margin-bottom: 12px;">No profile links added yet.</p>`
+        : p.links.map((lnk) => `
+            <div class="link-row">
+              <div class="link-info">
+                <span class="font-semibold">${escapeHtml(lnk.label)}</span>
+                <a class="profile-link-anchor" href="${escapeHtml(lnk.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(lnk.url)} ↗</a>
+              </div>
+              <button class="btn btn-danger btn-xs" type="button" data-remove-link="${escapeHtml(lnk.id)}">Remove</button>
+            </div>
+          `).join("");
+
+      container.innerHTML = `
+        <div class="profile-editor-layout">
+          <div class="card">
+            <h3 class="card-title">Personal Information</h3>
+            <p class="card-subtitle">Stored locally in your SQLite career vault and injected into Typst templates at render time.</p>
+            ${ui.profileSaveBanner ? `<div class="alert-banner alert-success" style="margin-bottom: 12px;">${escapeHtml(ui.profileSaveBanner)}</div>` : ""}
+            <div class="form-row-2col">
+              <div class="form-group">
+                <label>Full Name *</label>
+                <input type="text" class="input-field" id="prof-full-name" value="${escapeHtml(p.full_name)}" />
+              </div>
+              <div class="form-group">
+                <label>Email *</label>
+                <input type="email" class="input-field" id="prof-email" value="${escapeHtml(p.email)}" />
+              </div>
+            </div>
+            <div class="form-row-2col">
+              <div class="form-group">
+                <label>Phone</label>
+                <input type="text" class="input-field" id="prof-phone" value="${escapeHtml(p.phone)}" />
+              </div>
+              <div class="form-group">
+                <label>Location</label>
+                <input type="text" class="input-field" id="prof-location" value="${escapeHtml(p.location)}" />
+              </div>
+            </div>
+            <div class="form-group">
+              <label>Headline</label>
+              <input type="text" class="input-field" id="prof-headline" value="${escapeHtml(p.headline)}" />
+            </div>
+            <button class="btn btn-primary btn-sm" type="button" id="prof-save-btn">Save Profile</button>
+          </div>
+
+          <div class="card">
+            <h3 class="card-title">Profile Links (${p.links.length})</h3>
+            <div class="links-list">${linksHtml}</div>
+            <div class="add-link-form">
+              <div class="subheading">Add New Link</div>
+              <div class="form-row-2col">
+                <div class="form-group">
+                  <label>Label</label>
+                  <input type="text" class="input-field" id="new-link-label" placeholder="e.g. Portfolio" />
+                </div>
+                <div class="form-group">
+                  <label>URL</label>
+                  <input type="url" class="input-field" id="new-link-url" placeholder="https://..." />
+                </div>
+              </div>
+              <button class="btn btn-secondary btn-sm" type="button" id="add-link-btn">+ Add Link</button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      document.getElementById("prof-save-btn").addEventListener("click", () => {
+        const name = document.getElementById("prof-full-name").value.trim();
+        const email = document.getElementById("prof-email").value.trim();
+        if (!name || !email) {
+          showToast("Full Name and Email are required.", "warning");
+          return;
+        }
+        p.full_name = name;
+        p.email = email;
+        p.phone = document.getElementById("prof-phone").value.trim();
+        p.location = document.getElementById("prof-location").value.trim();
+        p.headline = document.getElementById("prof-headline").value.trim();
+        ui.profileSaveBanner = "Profile saved — CV previews updated live.";
+        showToast("Profile updated.", "success");
+        renderProfileBasic();
+        renderCreateReview();
+      });
+
+      document.getElementById("add-link-btn").addEventListener("click", () => {
+        const label = document.getElementById("new-link-label").value.trim();
+        let url = document.getElementById("new-link-url").value.trim();
+        if (!label || !url) {
+          showToast("Enter both a link label and URL.", "warning");
+          return;
+        }
+        if (!/^https?:\/\//i.test(url)) url = "https://" + url;
+        p.links.push({ id: nextId("lnk"), label, url });
+        showToast(`Added link "${label}".`, "success");
+        renderProfileBasic();
+        renderCreateReview();
+      });
+
+      container.querySelectorAll("[data-remove-link]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const lid = btn.dataset.removeLink;
+          p.links = p.links.filter((l) => l.id !== lid);
+          renderProfileBasic();
+          renderCreateReview();
+        });
+      });
+    }
+
+    function renderEntryEditorForm(entry) {
+      const isNew = !entry;
+      const e = entry || { kind: "work", title: "", org: "", location: "", start: "2025-01", end: "Present", description: "" };
+      return `
+        <div class="entry-inline-editor">
+          <div class="subheading" style="margin-bottom: 10px;">${isNew ? "Add New Entry" : "Edit Entry"}</div>
+          <div class="form-row-2col">
+            <div class="form-group">
+              <label>Kind</label>
+              <select class="form-input" id="ee-kind">
+                <option value="work" ${e.kind === "work" ? "selected" : ""}>work</option>
+                <option value="project" ${e.kind === "project" ? "selected" : ""}>project</option>
+                <option value="education" ${e.kind === "education" ? "selected" : ""}>education</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Title / Role *</label>
+              <input type="text" class="input-field" id="ee-title" value="${escapeHtml(e.title)}" placeholder="e.g. Principal Engineer" />
+            </div>
+          </div>
+          <div class="form-row-2col">
+            <div class="form-group">
+              <label>Organization *</label>
+              <input type="text" class="input-field" id="ee-org" value="${escapeHtml(e.org)}" placeholder="e.g. Acme Labs" />
+            </div>
+            <div class="form-group">
+              <label>Location</label>
+              <input type="text" class="input-field" id="ee-loc" value="${escapeHtml(e.location)}" placeholder="e.g. Remote" />
+            </div>
+          </div>
+          <div class="form-row-2col">
+            <div class="form-group">
+              <label>Start (YYYY-MM)</label>
+              <input type="text" class="input-field" id="ee-start" value="${escapeHtml(e.start)}" placeholder="2023-01" />
+            </div>
+            <div class="form-group">
+              <label>End (YYYY-MM or Present)</label>
+              <input type="text" class="input-field" id="ee-end" value="${escapeHtml(e.end)}" placeholder="Present" />
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Summary</label>
+            <textarea class="textarea-field" id="ee-desc" rows="2" placeholder="Brief role or project overview...">${escapeHtml(e.description)}</textarea>
+          </div>
+          <div style="display: flex; gap: 8px;">
+            <button class="btn btn-primary btn-sm" type="button" id="ee-save-btn">${isNew ? "Create Entry" : "Save Entry"}</button>
+            <button class="btn btn-secondary btn-sm" type="button" id="ee-cancel-btn">Cancel</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderProfileEntries() {
+      const container = document.getElementById("profile-entries-panel");
+      const activeCount = store.profile.entries.filter((e) => !e.archived).length;
+      const archivedCount = store.profile.entries.filter((e) => e.archived).length;
+      const visibleEntries = ui.showArchivedEntries
+        ? store.profile.entries
+        : store.profile.entries.filter((e) => !e.archived);
+
+      const cardsHtml = visibleEntries.map((entry) => {
+        if (ui.editingEntryId === entry.id) {
+          return renderEntryEditorForm(entry);
+        }
+        const hlHtml = entry.highlights.map((hl, idx) => `
+          <div class="highlight-item-row">
+            <span class="bullet-marker">•</span>
+            <span class="hl-body">${escapeHtml(hl.body)}</span>
+            <div class="hl-controls">
+              <button class="btn-icon" type="button" data-hl-move="up" data-entry-id="${escapeHtml(entry.id)}" data-hl-id="${escapeHtml(hl.id)}" ${idx === 0 ? "disabled" : ""} title="Move up">▲</button>
+              <button class="btn-icon" type="button" data-hl-move="down" data-entry-id="${escapeHtml(entry.id)}" data-hl-id="${escapeHtml(hl.id)}" ${idx === entry.highlights.length - 1 ? "disabled" : ""} title="Move down">▼</button>
+              <button class="btn btn-danger btn-xs" type="button" data-hl-del="${escapeHtml(hl.id)}" data-entry-id="${escapeHtml(entry.id)}" title="Delete highlight">×</button>
+            </div>
+          </div>
+        `).join("");
+
+        return `
+          <div class="card entry-item-card ${entry.archived ? "entry-archived-card" : ""}">
+            <div class="entry-card-header">
+              <div class="entry-title-row">
+                <span class="badge badge-kind">${escapeHtml(entry.kind)}</span>
+                ${entry.archived ? `<span class="badge-none">archived</span>` : ""}
+                <span class="entry-title">${escapeHtml(entry.title)}</span>
+                <span class="entry-org">@ ${escapeHtml(entry.org)}</span>
+              </div>
+              <div class="entry-actions-row">
+                <button class="btn btn-secondary btn-xs" type="button" data-edit-entry="${escapeHtml(entry.id)}">Edit</button>
+                <button class="btn ${entry.archived ? "btn-secondary" : "btn-danger"} btn-xs" type="button" data-archive-entry="${escapeHtml(entry.id)}">${entry.archived ? "Restore" : "Archive"}</button>
+              </div>
+            </div>
+            <div class="entry-meta-row">
+              <span>${escapeHtml(entry.start)} — ${escapeHtml(entry.end || "Present")}</span>
+              ${entry.location ? `<span class="meta-dot">•</span><span>${escapeHtml(entry.location)}</span>` : ""}
+            </div>
+            ${entry.description ? `<p class="entry-desc">${escapeHtml(entry.description)}</p>` : ""}
+            <div class="highlights-subcontainer">
+              <div class="highlights-title">Verbatim Highlights (${entry.highlights.length})</div>
+              ${hlHtml || `<p class="text-muted" style="font-size: 12.5px; margin-bottom: 8px;">No highlights yet.</p>`}
+              <div class="add-hl-inline-form">
+                <input type="text" class="input-field hl-input" data-hl-input="${escapeHtml(entry.id)}" placeholder="Add a new verbatim achievement bullet..." />
+                <button class="btn btn-secondary btn-sm" type="button" data-hl-add="${escapeHtml(entry.id)}">+ Add Highlight</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join("");
+
+      container.innerHTML = `
+        <div class="entries-editor-view">
+          <div class="entries-header-row">
+            <div>
+              <h3 class="screen-title">Experience, Projects &amp; Education (${activeCount})</h3>
+              <p class="screen-subtitle">Highlights are rendered verbatim on every tailored CV (INV-2).</p>
+            </div>
+            <div style="display: flex; gap: 8px; align-items: center;">
+              ${archivedCount > 0 ? `<button class="btn btn-secondary btn-sm" type="button" id="toggle-archived-btn">${ui.showArchivedEntries ? "Hide" : "Show"} Archived (${archivedCount})</button>` : ""}
+              <button class="btn btn-primary btn-sm" type="button" id="add-entry-btn">+ Add Entry</button>
+            </div>
+          </div>
+
+          ${ui.addingEntry ? renderEntryEditorForm(null) : ""}
+
+          <div class="entries-stack">${cardsHtml}</div>
+        </div>
+      `;
+
+      const addBtn = document.getElementById("add-entry-btn");
+      if (addBtn) {
+        addBtn.addEventListener("click", () => {
+          ui.addingEntry = true;
+          ui.editingEntryId = null;
+          renderProfileEntries();
+        });
+      }
+
+      const toggleArchBtn = document.getElementById("toggle-archived-btn");
+      if (toggleArchBtn) {
+        toggleArchBtn.addEventListener("click", () => {
+          ui.showArchivedEntries = !ui.showArchivedEntries;
+          renderProfileEntries();
+        });
+      }
+
+      const saveFormBtn = document.getElementById("ee-save-btn");
+      if (saveFormBtn) {
+        saveFormBtn.addEventListener("click", () => {
+          const title = document.getElementById("ee-title").value.trim();
+          const org = document.getElementById("ee-org").value.trim();
+          if (!title || !org) {
+            showToast("Title and Organization are required.", "warning");
+            return;
+          }
+          const payload = {
+            kind: document.getElementById("ee-kind").value,
+            title,
+            org,
+            location: document.getElementById("ee-loc").value.trim(),
+            start: document.getElementById("ee-start").value.trim() || "2025-01",
+            end: document.getElementById("ee-end").value.trim() || "Present",
+            description: document.getElementById("ee-desc").value.trim()
+          };
+          if (ui.addingEntry) {
+            store.profile.entries.unshift({
+              id: nextId("ent"),
+              ...payload,
+              archived: false,
+              highlights: []
+            });
+            ui.addingEntry = false;
+            showToast(`Added entry "${title} @ ${org}".`, "success");
+          } else if (ui.editingEntryId) {
+            const target = store.profile.entries.find((e) => e.id === ui.editingEntryId);
+            if (target) Object.assign(target, payload);
+            ui.editingEntryId = null;
+            showToast(`Updated entry "${title}".`, "success");
+          }
+          renderProfileEntries();
+          renderCreateReview();
+        });
+      }
+
+      const cancelFormBtn = document.getElementById("ee-cancel-btn");
+      if (cancelFormBtn) {
+        cancelFormBtn.addEventListener("click", () => {
+          ui.addingEntry = false;
+          ui.editingEntryId = null;
+          renderProfileEntries();
+        });
+      }
+
+      container.querySelectorAll("[data-edit-entry]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          ui.editingEntryId = btn.dataset.editEntry;
+          ui.addingEntry = false;
+          renderProfileEntries();
+        });
+      });
+
+      container.querySelectorAll("[data-archive-entry]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const entry = store.profile.entries.find((e) => e.id === btn.dataset.archiveEntry);
+          if (entry) {
+            entry.archived = !entry.archived;
+            showToast(entry.archived ? `Archived "${entry.title}".` : `Restored "${entry.title}".`, "info");
+            renderProfileEntries();
+            renderCreateReview();
+          }
+        });
+      });
+
+      container.querySelectorAll("[data-hl-add]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const eid = btn.dataset.hlAdd;
+          const input = container.querySelector(`[data-hl-input="${eid}"]`);
+          const text = input ? input.value.trim() : "";
+          if (!text) return;
+          const entry = store.profile.entries.find((e) => e.id === eid);
+          if (entry) {
+            entry.highlights.push({ id: nextId("hl"), body: text });
+            renderProfileEntries();
+            renderCreateReview();
+          }
+        });
+      });
+
+      container.querySelectorAll("[data-hl-move]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const entry = store.profile.entries.find((e) => e.id === btn.dataset.entryId);
+          if (!entry) return;
+          const idx = entry.highlights.findIndex((h) => h.id === btn.dataset.hlId);
+          const dir = btn.dataset.hlMove === "up" ? -1 : 1;
+          const next = idx + dir;
+          if (idx < 0 || next < 0 || next >= entry.highlights.length) return;
+          const [moved] = entry.highlights.splice(idx, 1);
+          entry.highlights.splice(next, 0, moved);
+          renderProfileEntries();
+          renderCreateReview();
+        });
+      });
+
+      container.querySelectorAll("[data-hl-del]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const entry = store.profile.entries.find((e) => e.id === btn.dataset.entryId);
+          if (!entry) return;
+          entry.highlights = entry.highlights.filter((h) => h.id !== btn.dataset.hlDel);
+          renderProfileEntries();
+          renderCreateReview();
+        });
+      });
+    }
+
+    function renderProfileSkills() {
+      const container = document.getElementById("profile-skills-panel");
+      const chipsHtml = store.profile.skills.map((sk) => `
+        <span class="skill-chip">
+          <span class="skill-name">${escapeHtml(sk.name)}</span>
+          ${sk.category ? `<span class="skill-cat">${escapeHtml(sk.category)}</span>` : ""}
+          <button class="chip-delete-btn" type="button" data-del-skill="${escapeHtml(sk.id)}" aria-label="Remove skill">×</button>
+        </span>
+      `).join("");
+
+      container.innerHTML = `
+        <div class="skills-editor-view">
+          <div class="card">
+            <h3 class="card-title">Skills (${store.profile.skills.length})</h3>
+            <div class="form-row-2col">
+              <div class="form-group">
+                <label>Skill Name *</label>
+                <input type="text" class="input-field" id="new-skill-name" placeholder="e.g. WebAssembly, eBPF" />
+              </div>
+              <div class="form-group">
+                <label>Category (optional)</label>
+                <input type="text" class="input-field" id="new-skill-cat" placeholder="e.g. Languages, Systems" />
+              </div>
+            </div>
+            <button class="btn btn-primary btn-sm" type="button" id="add-skill-btn">+ Add Skill</button>
+            <div class="skills-chips-container">${chipsHtml}</div>
+          </div>
+        </div>
+      `;
+
+      document.getElementById("add-skill-btn").addEventListener("click", () => {
+        const name = document.getElementById("new-skill-name").value.trim();
+        const category = document.getElementById("new-skill-cat").value.trim();
+        if (!name) return;
+        store.profile.skills.push({ id: nextId("sk"), name, category: category || "Core" });
+        renderProfileSkills();
+        renderCreateReview();
+      });
+
+      container.querySelectorAll("[data-del-skill]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          store.profile.skills = store.profile.skills.filter((s) => s.id !== btn.dataset.delSkill);
+          renderProfileSkills();
+          renderCreateReview();
+        });
+      });
+    }
+
+    function renderProfileTags() {
+      const container = document.getElementById("profile-tags-panel");
+      const chipsHtml = store.profile.tags.map((tg) => `
+        <span class="tag-chip">
+          <span class="tag-label">${escapeHtml(tg.label)}</span>
+          <span class="tag-slug font-mono font-xs text-muted">${escapeHtml(tg.slug)}</span>
+          <button class="chip-delete-btn" type="button" data-del-tag="${escapeHtml(tg.id)}" aria-label="Remove tag">×</button>
+        </span>
+      `).join("");
+
+      container.innerHTML = `
+        <div class="tags-editor-view">
+          <div class="card">
+            <h3 class="card-title">Tags (${store.profile.tags.length})</h3>
+            <p class="card-subtitle">Attach tags to entries and highlights so the agent can retrieve relevant achievements per role.</p>
+            <div class="form-row-2col" style="margin-bottom: 10px;">
+              <div class="form-group">
+                <label>Tag Label *</label>
+                <input type="text" class="input-field" id="new-tag-label" placeholder="e.g. Distributed Consensus" />
+              </div>
+              <div class="form-group">
+                <label>Slug (optional)</label>
+                <input type="text" class="input-field" id="new-tag-slug" placeholder="auto-generated if blank" />
+              </div>
+            </div>
+            <button class="btn btn-primary btn-sm" type="button" id="add-tag-btn" style="margin-bottom: 14px;">+ Add Tag</button>
+            <div class="tags-chips-container">${chipsHtml}</div>
+          </div>
+        </div>
+      `;
+
+      document.getElementById("add-tag-btn").addEventListener("click", () => {
+        const label = document.getElementById("new-tag-label").value.trim();
+        const rawSlug = document.getElementById("new-tag-slug").value.trim();
+        if (!label) return;
+        store.profile.tags.push({ id: nextId("tg"), label, slug: slugify(rawSlug || label) });
+        renderProfileTags();
+      });
+
+      container.querySelectorAll("[data-del-tag]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          store.profile.tags = store.profile.tags.filter((t) => t.id !== btn.dataset.delTag);
+          renderProfileTags();
+        });
+      });
+    }
+
+    function renderProfileAutofill() {
+      const container = document.getElementById("profile-autofill-panel");
+      const driver = DRIVER_META[store.activeDriver];
+
+      container.innerHTML = `
+        <div class="card">
+          <div class="card-header-flex" style="margin-bottom: 8px;">
+            <div>
+              <h3 class="card-title">Auto-Fill Profile from Resume or Bio</h3>
+              <p class="card-subtitle">Paste raw resume text, LinkedIn bio, or project notes. Simulated extraction via <strong>${escapeHtml(driver.badge)}</strong> merges structured entries and skills into your vault.</p>
+            </div>
+            <button class="btn btn-secondary btn-sm" type="button" id="autofill-load-sample-btn" ${ui.autofillRunning ? "disabled" : ""}>Load sample resume</button>
+          </div>
+
+          ${ui.autofillBanner ? `
+            <div class="alert-banner alert-success outcome-banner" style="margin-bottom: 12px;">
+              <div class="outcome-text">${escapeHtml(ui.autofillBanner)}</div>
+              <button class="btn btn-secondary btn-sm" type="button" id="autofill-goto-entries-btn">View Entries →</button>
+            </div>
+          ` : ""}
+
+          <div class="form-group">
+            <label class="form-label">Pasted Resume / Career Notes</label>
+            <textarea class="textarea-field" id="autofill-textarea" rows="7" placeholder="Paste resume text, bullet points, or click 'Load sample resume'...">${escapeHtml(ui.autofillText)}</textarea>
+          </div>
+
+          <div style="display: flex; align-items: center; gap: 10px;">
+            ${ui.autofillRunning
+              ? `<button class="btn btn-danger btn-sm" type="button" id="autofill-cancel-btn">Cancel Extraction</button><span class="text-muted" style="font-size: 12.5px;">Extracting entries &amp; skills with ${escapeHtml(driver.id)}…</span>`
+              : `<button class="btn btn-primary btn-sm" type="button" id="autofill-run-btn">Auto-Fill Profile</button>`
+            }
+          </div>
+        </div>
+      `;
+
+      const ta = document.getElementById("autofill-textarea");
+      ta.addEventListener("input", (e) => { ui.autofillText = e.target.value; });
+
+      document.getElementById("autofill-load-sample-btn").addEventListener("click", () => {
+        ui.autofillText = SAMPLE_RESUME_TEXT;
+        ui.autofillBanner = null;
+        renderProfileAutofill();
+      });
+
+      const gotoBtn = document.getElementById("autofill-goto-entries-btn");
+      if (gotoBtn) gotoBtn.addEventListener("click", () => setProfileSubtab("entries"));
+
+      const cancelBtn = document.getElementById("autofill-cancel-btn");
+      if (cancelBtn) {
+        cancelBtn.addEventListener("click", () => {
+          if (ui.autofillTimer) clearTimeout(ui.autofillTimer);
+          ui.autofillTimer = null;
+          ui.autofillRunning = false;
+          showToast("Auto-Fill cancelled.", "warning");
+          renderProfileAutofill();
+        });
+      }
+
+      const runBtn = document.getElementById("autofill-run-btn");
+      if (runBtn) {
+        runBtn.addEventListener("click", () => {
+          const text = ui.autofillText.trim();
+          if (!text) {
+            showToast("Paste some text or click 'Load sample resume' first.", "warning");
+            return;
+          }
+          ui.autofillRunning = true;
+          ui.autofillBanner = null;
+          renderProfileAutofill();
+
+          ui.autofillTimer = setTimeout(() => {
+            ui.autofillRunning = false;
+            ui.autofillTimer = null;
+
+            // Extract bullet-like lines or synthesize realistic entry
+            const bulletLines = text
+              .split(/\r?\n/)
+              .map((l) => l.replace(/^\s*[-•*]\s*/, "").trim())
+              .filter((l) => l.length > 24 && !l.toLowerCase().startsWith("skills:"));
+
+            const highlights = bulletLines.length > 0
+              ? bulletLines.slice(0, 3).map((b) => ({ id: nextId("hl"), body: b }))
+              : [
+                  { id: nextId("hl"), body: "Authored an open-source zero-copy SQLite WAL inspector in Rust (1,800+ GitHub stars) adopted by 30+ local-first apps." },
+                  { id: nextId("hl"), body: "Audited Raft consensus recovery paths for two Series-B storage startups, eliminating split-brain edge cases." }
+                ];
+
+            const newEntry = {
+              id: nextId("ent"),
+              kind: "project",
+              title: "Principal Systems Advisor",
+              org: "Independent & Open Source",
+              location: "Edinburgh, UK",
+              start: "2024-06",
+              end: "Present",
+              description: "Extracted via Quire Auto-Fill from pasted career notes.",
+              archived: false,
+              highlights
+            };
+            store.profile.entries.unshift(newEntry);
+
+            const extractedSkills = ["WebAssembly", "eBPF", "Distributed Consensus"];
+            let addedSkills = 0;
+            extractedSkills.forEach((skName) => {
+              if (!store.profile.skills.some((s) => s.name.toLowerCase() === skName.toLowerCase())) {
+                store.profile.skills.push({ id: nextId("sk"), name: skName, category: "Systems" });
+                addedSkills += 1;
+              }
+            });
+
+            ui.autofillBanner = `Extracted 1 new entry ("${newEntry.title}"), ${highlights.length} verbatim highlights, and ${addedSkills} new skills into your Profile.`;
+            showToast("Auto-Fill merged new career data into Profile!", "success");
+            renderProfile();
+            renderCreateReview();
+          }, 1150);
+        });
+      }
+    }
+
+    function renderProfile() {
+      renderProfileBasic();
+      renderProfileEntries();
+      renderProfileSkills();
+      renderProfileTags();
+      renderProfileAutofill();
+    }
+
+    // =========================================================================
+    // CHAT SCREEN: Composer, Starters, Thinking + Cancel, State-Mutating Replies
+    // =========================================================================
+
+    const CHAT_STARTERS = [
+      "Add a new Rust eBPF tracing project highlight to my Profile",
+      "Log a new application for Anthropic (Staff Systems Engineer)",
+      "Draft a tailored 1-page CV for Linear",
+      "Add WebAssembly and DuckDB to my skills"
+    ];
+
+    function processMockChatMessage(userText) {
+      const lower = userText.toLowerCase();
+      const updates = [];
+      let reply = "";
+      let actionAppId = null;
+      let actionTab = null;
+
+      // 1. Draft / CV request
+      if (/\b(cv|draft|resume|tailor)\b/.test(lower)) {
+        const matchedApp = store.applications.find((a) => lower.includes(a.company.toLowerCase()))
+          || store.applications.find((a) => a.artifacts.length === 0)
+          || store.applications[0];
+        if (matchedApp) {
+          const tpl = store.templates.find((t) => t.is_default) || store.templates[0];
+          const art = createDraftArtifactForApp(matchedApp, tpl.id);
+          ui.selectedAppId = matchedApp.id;
+          ui.selectedArtifactId = art.id;
+          updates.push(`submit_draft(${matchedApp.company}, v${art.version})`);
+          actionAppId = matchedApp.id;
+          reply = `I drafted a tailored ${art.pages}-page CV (Draft v${art.version}) for ${matchedApp.company} — ${matchedApp.role} using your current vault highlights and the \`${tpl.name}\` template.\n\n• Verified verbatim highlights (INV-2) and rendered PDF preview.\n• Prepared an outreach email draft ready to copy or open via mailto:.`;
+        }
+      }
+      // 2. Log application request
+      else if (/\b(apply|application|log|company|role at|job at)\b/.test(lower)) {
+        const matchFor = userText.match(/(?:for|at)\s+([A-Z][A-Za-z0-9.& -]{1,32}?)(?:\s*\(([^)]+)\)|$|\s+as\s+([^.,]+))/);
+        const company = (matchFor && matchFor[1] ? matchFor[1].trim() : "Anthropic");
+        const role = (matchFor && (matchFor[2] || matchFor[3]) ? (matchFor[2] || matchFor[3]).trim() : "Staff Systems Engineer");
+        const newApp = {
+          id: nextId("app"),
+          company,
+          role,
+          status: "new",
+          source_url: `https://careers.${slugify(company)}.com/${slugify(role)}`,
+          jd_text: `Captured from Chat: ${userText}`,
+          created_at: todayDate(),
+          artifacts: []
+        };
+        store.applications.unshift(newApp);
+        ui.selectedAppId = newApp.id;
+        updates.push(`create_application(${company})`);
+        actionTab = "applications";
+        reply = `Logged a new application in your tracker:\n\n• Company: ${company}\n• Role: ${role}\n• Status: new\n\nIt's already live in the Applications tab and selectable in Create.`;
+      }
+      // 3. Add skills request
+      else if (/\bskills?\b/.test(lower)) {
+        const candidates = [];
+        ["WebAssembly", "DuckDB", "eBPF", "Zig", "Go", "Kubernetes", "GraphQL", "Nix"].forEach((kw) => {
+          if (lower.includes(kw.toLowerCase())) candidates.push(kw);
+        });
+        if (candidates.length === 0) candidates.push("WebAssembly", "eBPF");
+        const added = [];
+        candidates.forEach((name) => {
+          if (!store.profile.skills.some((s) => s.name.toLowerCase() === name.toLowerCase())) {
+            store.profile.skills.push({ id: nextId("sk"), name, category: "Systems" });
+            added.push(name);
+          }
+        });
+        updates.push(`upsert_skills(${added.join(", ") || "already present"})`);
+        actionTab = "profile";
+        reply = added.length > 0
+          ? `Added ${added.join(" and ")} to your Profile skills (${store.profile.skills.length} total). Your live CV preview now includes them.`
+          : `Those skills are already in your Profile vault (${store.profile.skills.length} total).`;
+      }
+      // 4. Add highlight / project / role
+      else {
+        const targetEntry = store.profile.entries.find((e) => !e.archived);
+        const cleaned = userText.replace(/^(add|save|log|record)\s+(a\s+)?(new\s+)?/i, "").trim();
+        const bullet = cleaned.length > 18
+          ? `Delivered ${cleaned.charAt(0).toLowerCase()}${cleaned.slice(1).replace(/\.$/, "")}, verified via automated benchmarks.`
+          : "Built a low-overhead Rust eBPF tracing collector capturing sub-millisecond syscall histograms in production.";
+        if (targetEntry) {
+          targetEntry.highlights.push({ id: nextId("hl"), body: bullet });
+          updates.push(`add_highlight(${targetEntry.org})`);
+        } else {
+          store.profile.entries.unshift({
+            id: nextId("ent"),
+            kind: "project",
+            title: "Independent Systems Project",
+            org: "Open Source",
+            location: "Remote",
+            start: "2026-01",
+            end: "Present",
+            description: "Added via Quire Chat MCP tools.",
+            archived: false,
+            highlights: [{ id: nextId("hl"), body: bullet }]
+          });
+          updates.push("create_entry(Open Source)");
+        }
+        actionTab = "profile";
+        reply = `Saved that verbatim highlight to your Profile vault via MCP:\n\n• "${bullet}"\n\nIt will immediately appear in Profile → Entries & Highlights and in Draft Review's CV preview.`;
+      }
+
+      return { reply, updates, actionAppId, actionTab };
+    }
+
+    function sendChatPrompt(rawText) {
+      const text = rawText.trim();
+      if (!text || ui.chatThinking) return;
+
+      store.chatMessages.push({
+        id: nextId("msg"),
+        role: "user",
+        time: nowTimeShort(),
+        text
+      });
+      ui.chatThinking = true;
+      renderChat();
+
+      ui.chatTimer = setTimeout(() => {
+        ui.chatThinking = false;
+        ui.chatTimer = null;
+        const result = processMockChatMessage(text);
+        store.chatMessages.push({
+          id: nextId("msg"),
+          role: "assistant",
+          time: nowTimeShort(),
+          text: result.reply,
+          updates: result.updates,
+          actionAppId: result.actionAppId,
+          actionTab: result.actionTab
+        });
+        renderAll();
+        const list = document.getElementById("chat-messages-list");
+        if (list) list.scrollTop = list.scrollHeight;
+      }, 950);
+    }
+
+    function cancelChatThinking() {
+      if (!ui.chatThinking) return;
+      if (ui.chatTimer) clearTimeout(ui.chatTimer);
+      ui.chatTimer = null;
+      ui.chatThinking = false;
+      showToast("Cancelled assistant response.", "warning");
+      renderChat();
+    }
+
+    function renderChat() {
+      const container = document.getElementById("chat-screen-container");
+      const driver = DRIVER_META[store.activeDriver];
+
+      const messagesHtml = store.chatMessages.map((m) => `
+        <div class="chat-bubble-row ${m.role}">
+          <div class="chat-bubble ${m.role}">
+            <div class="chat-bubble-meta">
+              <span class="chat-bubble-role">${m.role === "user" ? "You" : `Quire Assistant (${escapeHtml(driver.shortLabel)})`}</span>
+              <span class="chat-bubble-time">${escapeHtml(m.time)}</span>
+            </div>
+            <div class="chat-bubble-content">${escapeHtml(m.text)}</div>
+            ${m.updates && m.updates.length > 0 ? `
+              <div class="chat-tool-updates">
+                ${m.updates.map((u) => `<span class="chat-tool-pill">✓ ${escapeHtml(u)}</span>`).join("")}
+                ${m.actionAppId ? `<button class="chat-action-link" type="button" data-chat-review="${escapeHtml(m.actionAppId)}">Open Draft Review →</button>` : ""}
+                ${m.actionTab === "applications" ? `<button class="chat-action-link" type="button" data-chat-tab="applications">View Applications →</button>` : ""}
+                ${m.actionTab === "profile" ? `<button class="chat-action-link" type="button" data-chat-tab="profile">View Profile →</button>` : ""}
+              </div>
+            ` : ""}
+          </div>
+        </div>
+      `).join("");
+
+      const thinkingHtml = ui.chatThinking ? `
+        <div class="chat-bubble-row assistant">
+          <div class="chat-bubble assistant">
+            <div class="chat-bubble-meta">
+              <span class="chat-bubble-role">Quire Assistant (${escapeHtml(driver.shortLabel)})</span>
+              <span class="chat-bubble-time">now</span>
+            </div>
+            <div class="thinking-bubble">
+              <span class="thinking-dots"><span></span><span></span><span></span></span>
+              <span>Thinking &amp; calling MCP tools…</span>
+              <button class="btn btn-danger btn-xs" type="button" id="chat-cancel-btn">Cancel</button>
+            </div>
+          </div>
+        </div>
+      ` : "";
+
+      const startersHtml = CHAT_STARTERS.map((prompt) =>
+        `<button class="starter-chip" type="button" data-starter="${escapeHtml(prompt)}" ${ui.chatThinking ? "disabled" : ""}>${escapeHtml(prompt)}</button>`
+      ).join("");
+
+      container.innerHTML = `
+        <div class="chat-screen-view">
+          <div class="card chat-header-bar">
+            <div class="chat-header-left">
+              <h3 class="card-title">Chat</h3>
+              <span class="badge badge-kind">${escapeHtml(driver.badge)}</span>
+              <span class="chat-mode-hint">MCP profile &amp; tracker writes enabled</span>
+            </div>
+            <div class="chat-header-actions">
+              <button class="btn btn-secondary btn-sm" type="button" id="reset-chat-btn">New Chat</button>
+            </div>
+          </div>
+
+          <div class="card chat-messages-pane">
+            <div class="chat-messages-list" id="chat-messages-list">
+              ${messagesHtml || `<p class="text-muted" style="font-size: 13px;">Fresh session started. Pick a starter prompt below or type a message to update your Profile, log an Application, or generate a CV draft.</p>`}
+              ${thinkingHtml}
+            </div>
+          </div>
+
+          <div class="card chat-composer">
+            <div class="chat-starters-bar">${startersHtml}</div>
+            <textarea class="input-field chat-composer-input" id="chat-input" rows="3" placeholder="Tell Quire about a role, project, skill, job application, or ask for a CV draft..." ${ui.chatThinking ? "disabled" : ""}></textarea>
+            <div class="chat-composer-actions">
+              <span class="form-hint">Session-scoped history · replies mutate your live in-memory Profile &amp; Applications.</span>
+              <div class="chat-composer-buttons">
+                ${ui.chatThinking
+                  ? `<button class="btn btn-danger" type="button" id="chat-composer-cancel-btn">Cancel</button>`
+                  : `<button class="btn btn-primary" type="button" id="chat-send-btn">Send</button>`
+                }
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+
+      document.getElementById("reset-chat-btn").addEventListener("click", () => {
+        if (ui.chatTimer) clearTimeout(ui.chatTimer);
+        ui.chatThinking = false;
+        store.chatMessages = [];
+        showToast("Started a new chat session.", "info");
+        renderChat();
+      });
+
+      container.querySelectorAll("[data-starter]").forEach((btn) => {
+        btn.addEventListener("click", () => sendChatPrompt(btn.dataset.starter));
+      });
+
+      container.querySelectorAll("[data-chat-review]").forEach((btn) => {
+        btn.addEventListener("click", () => openCreateMode("review", btn.dataset.chatReview));
+      });
+
+      container.querySelectorAll("[data-chat-tab]").forEach((btn) => {
+        btn.addEventListener("click", () => switchTab(btn.dataset.chatTab));
+      });
+
+      const cancelBtn = document.getElementById("chat-cancel-btn");
+      if (cancelBtn) cancelBtn.addEventListener("click", cancelChatThinking);
+      const compCancelBtn = document.getElementById("chat-composer-cancel-btn");
+      if (compCancelBtn) compCancelBtn.addEventListener("click", cancelChatThinking);
+
+      const sendBtn = document.getElementById("chat-send-btn");
+      const inputEl = document.getElementById("chat-input");
+      if (sendBtn && inputEl) {
+        sendBtn.addEventListener("click", () => {
+          const val = inputEl.value;
+          inputEl.value = "";
+          sendChatPrompt(val);
+        });
+        inputEl.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            const val = inputEl.value;
+            inputEl.value = "";
+            sendChatPrompt(val);
+          }
+        });
+      }
+    }
+
+    // =========================================================================
+    // APPLICATIONS SCREEN: Add (Paste / Simulated URL Fetch + Confirm), Status, Actions
+    // =========================================================================
+
+    function openAddApplicationModal() {
+      let step = 1;
+      let draftData = { company: "", role: "", source_url: "", jd_text: "" };
+
+      function showStep1() {
+        step = 1;
+        openModal({
+          title: "New Application — Step 1 (Paste or Fetch URL)",
+          confirmText: "Review & Confirm →",
+          large: true,
+          bodyHtml: `
+            <div class="form-group">
+              <label>Source URL (optional — click Fetch URL to simulate local readability extraction)</label>
+              <div class="url-fetch-row">
+                <input class="input-field" id="app-modal-url" value="${escapeHtml(draftData.source_url)}" placeholder="https://anthropic.com/careers/staff-systems" />
+                <button class="btn btn-secondary btn-sm" type="button" id="app-fetch-url-btn">Fetch URL</button>
+              </div>
+              <span class="form-hint">${store.settings.use_jina ? "Simulated Jina Reader mode enabled (Settings → Intake)." : "Simulated local HTML readability extraction (Jina disabled)."}</span>
+            </div>
+            <div class="form-row-2col">
+              <div class="form-group">
+                <label>Company Name *</label>
+                <input class="input-field" id="app-modal-company" value="${escapeHtml(draftData.company)}" placeholder="e.g. Anthropic" />
+              </div>
+              <div class="form-group">
+                <label>Role / Title *</label>
+                <input class="input-field" id="app-modal-role" value="${escapeHtml(draftData.role)}" placeholder="e.g. Staff Systems Engineer" />
+              </div>
+            </div>
+            <div class="form-group">
+              <label>Job Description *</label>
+              <textarea class="textarea-field" id="app-modal-jd" rows="5" placeholder="Paste job description text or click Fetch URL above...">${escapeHtml(draftData.jd_text)}</textarea>
+            </div>
+          `,
+          onConfirm: () => {
+            draftData.source_url = document.getElementById("app-modal-url").value.trim();
+            draftData.company = document.getElementById("app-modal-company").value.trim();
+            draftData.role = document.getElementById("app-modal-role").value.trim();
+            draftData.jd_text = document.getElementById("app-modal-jd").value.trim();
+            if (!draftData.company || !draftData.role || !draftData.jd_text) {
+              showToast("Company, Role, and Job Description are required.", "warning");
+              return true;
+            }
+            showStep2();
+            return true;
+          }
+        });
+
+        document.getElementById("app-fetch-url-btn").addEventListener("click", (e) => {
+          const btn = e.currentTarget;
+          const urlInput = document.getElementById("app-modal-url");
+          let url = urlInput.value.trim();
+          if (!url) {
+            url = "https://careers.tailscale.com/roles/staff-rust-engineer";
+            urlInput.value = url;
+          }
+          btn.textContent = "Fetching…";
+          btn.disabled = true;
+          setTimeout(() => {
+            // Derive realistic company/role from URL
+            let host = "Tailscale";
+            try {
+              const parsed = new URL(url.startsWith("http") ? url : "https://" + url);
+              const parts = parsed.hostname.replace(/^www\.|^careers\.|^jobs\./, "").split(".");
+              if (parts[0]) host = parts[0].charAt(0).toUpperCase() + parts[0].slice(1);
+            } catch (_) { /* ignore */ }
+            document.getElementById("app-modal-company").value = host;
+            document.getElementById("app-modal-role").value = "Staff Distributed Systems Engineer";
+            document.getElementById("app-modal-jd").value = `${host} is hiring a Staff Distributed Systems Engineer to lead reliability, local-first storage, and high-throughput Rust services.\n\nRequirements:\n• 6+ years building systems software in Rust, Go, or C++.\n• Deep familiarity with SQLite/WAL, Linux networking, and deterministic testing.\n• Track record mentoring engineers and shipping low-latency tooling.`;
+            btn.textContent = "Fetched ✓";
+            btn.disabled = false;
+            showToast(`Simulated extraction from ${host} job posting.`, "info");
+          }, 550);
+        });
+      }
+
+      function showStep2() {
+        step = 2;
+        openModal({
+          title: "New Application — Step 2 (Confirm & Save)",
+          confirmText: "Save Application",
+          large: true,
+          bodyHtml: `
+            <p style="margin-bottom: 10px;">Confirm the extracted application details before saving to your tracker:</p>
+            <div class="confirm-preview-box">
+              <div><strong>Company:</strong> ${escapeHtml(draftData.company)}</div>
+              <div><strong>Role:</strong> ${escapeHtml(draftData.role)}</div>
+              ${draftData.source_url ? `<div><strong>Source URL:</strong> <span class="font-mono font-xs">${escapeHtml(draftData.source_url)}</span></div>` : ""}
+              <div><strong>Job Description Preview:</strong></div>
+              <div class="confirm-jd-snippet">${escapeHtml(draftData.jd_text)}</div>
+            </div>
+            <div style="margin-top: 10px;">
+              <button class="btn btn-secondary btn-xs" type="button" id="app-modal-back-btn">← Edit Details</button>
+            </div>
+          `,
+          onConfirm: () => {
+            const newApp = {
+              id: nextId("app"),
+              company: draftData.company,
+              role: draftData.role,
+              status: "new",
+              source_url: draftData.source_url,
+              jd_text: draftData.jd_text,
+              created_at: todayDate(),
+              artifacts: []
+            };
+            store.applications.unshift(newApp);
+            ui.selectedAppId = newApp.id;
+            showToast(`Added application for ${newApp.company} — ${newApp.role}.`, "success");
+            renderApplications();
+            renderCreateGenerate();
+          }
+        });
+
+        document.getElementById("app-modal-back-btn").addEventListener("click", showStep1);
+      }
+
+      showStep1();
+    }
+
+    function renderApplications() {
+      const container = document.getElementById("applications-screen-container");
+
+      const rowsHtml = store.applications.map((app) => {
+        const latest = getLatestArtifact(app);
+        const statusOpts = APP_STATUSES.map((st) =>
+          `<option value="${st}" ${app.status === st ? "selected" : ""}>${st}</option>`
+        ).join("");
+
+        let artifactBadge = `<span class="badge-none">none</span>`;
+        if (latest) {
+          artifactBadge = `<span class="badge ${latest.state}">${escapeHtml(latest.state)} v${latest.version}</span>`;
+        }
+
+        return `
+          <tr>
+            <td class="font-semibold">${escapeHtml(app.company)}</td>
+            <td>
+              <div class="role-cell">
+                <span>${escapeHtml(app.role)}</span>
+                ${app.source_url ? `<a href="${escapeHtml(app.source_url)}" target="_blank" rel="noopener noreferrer" class="source-url-link">Link ↗</a>` : ""}
+              </div>
+            </td>
+            <td>
+              <select class="status-select status-${escapeHtml(app.status)}" data-app-status="${escapeHtml(app.id)}">
+                ${statusOpts}
+              </select>
+            </td>
+            <td>${artifactBadge}</td>
+            <td class="text-muted font-mono font-xs">${escapeHtml(app.created_at)}</td>
+            <td class="text-right action-buttons-cell">
+              <button class="btn btn-secondary btn-xs" type="button" data-app-gen="${escapeHtml(app.id)}">Generate CV</button>
+              <button class="btn btn-secondary btn-xs" type="button" data-app-rev="${escapeHtml(app.id)}" ${latest ? "" : "disabled"}>Review Draft</button>
+            </td>
+          </tr>
+        `;
+      }).join("");
+
+      container.innerHTML = `
+        <div class="applications-screen-view">
+          <div class="apps-header-row">
+            <div>
+              <h3 class="screen-title">Applications (${store.applications.length})</h3>
+              <p class="screen-subtitle">Manage job applications, update statuses, and create tailored drafts.</p>
+            </div>
+            <button class="btn btn-primary" type="button" id="open-add-app-btn">+ Add Application</button>
+          </div>
+
+          <div class="table-container">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Company</th>
+                  <th>Role</th>
+                  <th>Status</th>
+                  <th>Latest Artifact</th>
+                  <th>Created</th>
+                  <th class="text-right">Quick Actions</th>
+                </tr>
+              </thead>
+              <tbody>${rowsHtml}</tbody>
+            </table>
+          </div>
+        </div>
+      `;
+
+      document.getElementById("open-add-app-btn").addEventListener("click", openAddApplicationModal);
+
+      container.querySelectorAll("[data-app-status]").forEach((sel) => {
+        sel.addEventListener("change", () => {
+          const app = store.applications.find((a) => a.id === sel.dataset.appStatus);
+          if (!app) return;
+          app.status = sel.value;
+          sel.className = "status-select status-" + sel.value;
+          showToast(`${app.company} status → ${app.status}`, "info", 2200);
+          renderCreateGenerate();
+        });
+      });
+
+      container.querySelectorAll("[data-app-gen]").forEach((btn) => {
+        btn.addEventListener("click", () => openCreateMode("generate", btn.dataset.appGen));
+      });
+
+      container.querySelectorAll("[data-app-rev]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const app = getAppById(btn.dataset.appRev);
+          const latest = getLatestArtifact(app);
+          if (latest) openCreateMode("review", app.id, latest.id);
+        });
+      });
+    }
+
+    // =========================================================================
+    // SETTINGS SCREEN: Driver, Model, Timeout, Budget, Jina, Export Pattern
+    // =========================================================================
+
+    function renderSettings() {
+      const container = document.getElementById("settings-screen-container");
+      const s = store.settings;
+      const isAgy = store.activeDriver === "agy";
+
+      container.innerHTML = `
+        <div class="settings-screen">
+          <div class="settings-container">
+            ${ui.settingsSaveBanner ? `
+              <div class="alert-banner alert-success" style="margin-bottom: 14px;">${escapeHtml(ui.settingsSaveBanner)}</div>
+            ` : ""}
+
+            <div class="settings-section">
+              <h4 class="subsection-title">Agent Runner Settings (SPEC 14, AGENT-1)</h4>
+
+              <div class="form-row">
+                <div class="form-group">
+                  <label class="form-label">Active Agent Runner (agent.runner):</label>
+                  <select class="form-input" id="set-driver">
+                    <option value="claude" ${store.activeDriver === "claude" ? "selected" : ""}>Claude Code (claude)</option>
+                    <option value="agy" ${store.activeDriver === "agy" ? "selected" : ""}>Antigravity CLI (agy)</option>
+                  </select>
+                  <span class="form-hint">Synced live with the top rail switcher pill.</span>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Model (agent.model):</label>
+                  <input class="form-input" id="set-model" type="text" value="${escapeHtml(s.model)}" placeholder="e.g. claude-sonnet-4-5" />
+                  <span class="form-hint">Passed to the active CLI runner when starting a session.</span>
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label class="form-label">${isAgy ? "AGY CLI Path (agent.agy_path):" : "Claude CLI Path (agent.claude_path):"}</label>
+                <input class="form-input" id="set-cli-path" type="text" placeholder="${isAgy ? "Auto-detect in PATH (e.g. ~/.local/bin/agy)" : "Auto-detect in PATH (e.g. ~/.local/bin/claude)"}" value="${escapeHtml(isAgy ? s.agy_path : s.claude_path)}" />
+                <span class="form-hint">Leave blank to auto-detect <code>${isAgy ? "agy" : "claude"}</code> on your system PATH.</span>
+              </div>
+
+              <div class="form-row">
+                <div class="form-group">
+                  <label class="form-label">Timeout in Seconds (agent.timeout_secs):</label>
+                  <input class="form-input" id="set-timeout" type="number" min="30" max="1800" value="${escapeHtml(s.timeout_secs)}" />
+                  <span class="form-hint">Default: 300 seconds (5 minutes). Terminated if exceeded (AGENT-9).</span>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Max Budget in USD (agent.max_budget_usd):</label>
+                  <input class="form-input" id="set-budget" type="number" step="0.05" min="0.05" value="${escapeHtml(s.max_budget_usd.toFixed(2))}" />
+                  <span class="form-hint">Passed as <code>--max-budget-usd</code> (default: 1.00 USD).</span>
+                </div>
+              </div>
+
+              <div class="form-group checkbox-group">
+                <label class="checkbox-label">
+                  <input type="checkbox" id="set-bare" ${s.use_bare ? "checked" : ""} />
+                  <span>Run CLI in Bare Mode (agent.use_bare)</span>
+                </label>
+                <span class="form-hint">Passes <code>--bare</code> to prevent loading external user configuration files.</span>
+              </div>
+            </div>
+
+            <div class="settings-section">
+              <h4 class="subsection-title">Intake Settings (SPEC 13, 14, INTAKE-4)</h4>
+              <div class="form-group checkbox-group">
+                <label class="checkbox-label">
+                  <input type="checkbox" id="jina-checkbox" ${s.use_jina ? "checked" : ""} />
+                  <span>Enable Jina Reader for URL Extraction (intake.use_jina)</span>
+                </label>
+              </div>
+              <div class="alert-banner alert-warning privacy-notice" id="jina-notice" style="display: ${s.use_jina ? "block" : "none"};">
+                <strong>Privacy Notice (INTAKE-4): </strong>
+                <span>When Jina Reader is enabled, job posting URLs are transmitted to the third-party Jina service (r.jina.ai) to extract readable text. Do not enable this if you are applying through private links, internal portals, or confidential URLs.</span>
+              </div>
+            </div>
+
+            <div class="settings-section">
+              <h4 class="subsection-title">Export Settings (SPEC 14, SET-1, SET-2)</h4>
+              <div class="form-group">
+                <label class="form-label">Export Directory (export.dir):</label>
+                <input class="form-input" id="set-export-dir" type="text" value="${escapeHtml(s.export_dir)}" placeholder="~/.local/share/quire/exports" />
+                <span class="form-hint">Directory where finalised PDF artifacts are copied. Defaults to <code>&lt;data_dir&gt;/exports</code>.</span>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Export Filename Pattern (export.filename):</label>
+                <input class="form-input" id="set-export-pattern" type="text" value="${escapeHtml(s.export_filename)}" />
+                <span class="form-hint">Supported placeholders: <code>{{full_name}}</code>, <code>{{company}}</code>, and <code>{{role}}</code>. Illegal characters are sanitised to <code>-</code>.</span>
+              </div>
+            </div>
+
+            <div class="settings-actions">
+              <button class="btn btn-primary" type="button" id="set-save-btn">Save Settings</button>
+              <button class="btn btn-secondary" type="button" id="set-reset-btn">Reset Defaults</button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      document.getElementById("set-driver").addEventListener("change", (e) => {
+        setActiveDriver(e.target.value);
+      });
+
+      const jinaCheckbox = document.getElementById("jina-checkbox");
+      const jinaNotice = document.getElementById("jina-notice");
+      jinaCheckbox.addEventListener("change", () => {
+        s.use_jina = jinaCheckbox.checked;
+        jinaNotice.style.display = s.use_jina ? "block" : "none";
+      });
+
+      document.getElementById("set-save-btn").addEventListener("click", () => {
+        const drv = document.getElementById("set-driver").value;
+        s.driver = drv;
+        store.activeDriver = drv;
+        s.model = document.getElementById("set-model").value.trim() || DRIVER_META[drv].defaultModel;
+        if (drv === "agy") {
+          s.agy_path = document.getElementById("set-cli-path").value.trim();
+        } else {
+          s.claude_path = document.getElementById("set-cli-path").value.trim();
+        }
+        s.timeout_secs = Math.max(30, parseInt(document.getElementById("set-timeout").value, 10) || 300);
+        s.max_budget_usd = Math.max(0.05, parseFloat(document.getElementById("set-budget").value) || 1.0);
+        s.use_bare = document.getElementById("set-bare").checked;
+        s.use_jina = document.getElementById("jina-checkbox").checked;
+        s.export_dir = document.getElementById("set-export-dir").value.trim() || "~/.local/share/quire/exports";
+        s.export_filename = document.getElementById("set-export-pattern").value.trim() || "{{full_name}} - {{company}} - {{role}}.pdf";
+        ui.settingsSaveBanner = "Settings saved in memory!";
+        showToast("Settings saved!", "success");
+        setActiveDriver(drv, true);
+      });
+
+      document.getElementById("set-reset-btn").addEventListener("click", () => {
+        store.settings = createDefaultSettings();
+        store.activeDriver = store.settings.driver;
+        ui.settingsSaveBanner = "Restored default settings.";
+        showToast("Settings reset to defaults.", "info");
+        setActiveDriver(store.activeDriver, true);
+      });
+    }
+
+    // =========================================================================
+    // Theme Lab & Dovetail Variant Support
+    // =========================================================================
+
     const themeLab = document.getElementById("theme-lab");
     const themeLabToggle = document.getElementById("theme-lab-toggle");
     document.getElementById("theme-lab-header").addEventListener("click", () => {
@@ -1291,7 +3291,6 @@ Clara Vance</textarea>
       });
     });
 
-    // Optional Dovetail postMessage variant support
     window.addEventListener("message", (e) => {
       const v = e.data && e.data.dovetailVariants;
       if (!v) return;
@@ -1299,6 +3298,21 @@ Clara Vance</textarea>
       if (v.ink) setVariant("data-ink", v.ink);
       if (v.headings) setVariant("data-headings", v.headings);
     });
+
+    // =========================================================================
+    // Master Render & Boot
+    // =========================================================================
+
+    function renderAll() {
+      renderCreate();
+      renderProfile();
+      renderChat();
+      renderApplications();
+      renderSettings();
+    }
+
+    syncCreateHeader();
+    renderAll();
   </script>
 </body>
 </html>
