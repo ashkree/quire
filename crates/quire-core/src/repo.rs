@@ -264,6 +264,38 @@ pub async fn list_tags(pool: &SqlitePool) -> Result<Vec<Tag>, CoreError> {
         .map_err(CoreError::Database)
 }
 
+/// Upsert a tag by normalised slug (DB-9), updating its label if the slug already exists.
+pub async fn upsert_tag(
+    pool: &SqlitePool,
+    slug_or_name: &str,
+    label: Option<&str>,
+) -> Result<Tag, CoreError> {
+    let normalized = normalize_slug(slug_or_name)?;
+    let effective_label = label
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| slug_or_name.trim());
+    if effective_label.is_empty() {
+        return Err(CoreError::Validation("tag label cannot be empty".into()));
+    }
+
+    let id = new_id();
+    sqlx::query(
+        "INSERT INTO tags (id, slug, label) VALUES (?, ?, ?) \
+         ON CONFLICT(slug) DO UPDATE SET label = excluded.label",
+    )
+    .bind(&id)
+    .bind(&normalized)
+    .bind(effective_label)
+    .execute(pool)
+    .await
+    .map_err(CoreError::Database)?;
+
+    get_tag_by_slug(pool, &normalized)
+        .await?
+        .ok_or_else(|| CoreError::NotFound(format!("tag with slug '{normalized}' not found")))
+}
+
 /// Delete a tag by ID.
 pub async fn delete_tag(pool: &SqlitePool, id: &str) -> Result<(), CoreError> {
     let result = sqlx::query("DELETE FROM tags WHERE id = ?")
@@ -335,6 +367,44 @@ pub async fn list_skills(pool: &SqlitePool) -> Result<Vec<Skill>, CoreError> {
     .fetch_all(pool)
     .await
     .map_err(CoreError::Database)
+}
+
+/// Update an existing skill's name, category, and sort_order.
+pub async fn update_skill(pool: &SqlitePool, skill: &Skill) -> Result<Skill, CoreError> {
+    let name_trimmed = skill.name.trim();
+    if name_trimmed.is_empty() {
+        return Err(CoreError::Validation("skill name cannot be empty".into()));
+    }
+    let cat_trimmed = skill
+        .category
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let result =
+        sqlx::query("UPDATE skills SET name = ?, category = ?, sort_order = ? WHERE id = ?")
+            .bind(name_trimmed)
+            .bind(&cat_trimmed)
+            .bind(skill.sort_order)
+            .bind(&skill.id)
+            .execute(pool)
+            .await
+            .map_err(CoreError::Database)?;
+
+    if result.rows_affected() == 0 {
+        return Err(CoreError::NotFound(format!(
+            "skill with id '{}' not found",
+            skill.id
+        )));
+    }
+
+    Ok(Skill {
+        id: skill.id.clone(),
+        name: name_trimmed.to_string(),
+        category: cat_trimmed,
+        sort_order: skill.sort_order,
+    })
 }
 
 /// Delete a skill by ID.
@@ -878,6 +948,63 @@ pub async fn list_entry_tags(
     .map_err(CoreError::Database)
 }
 
+/// Replace all tag associations for an entry atomically in a transaction.
+///
+/// Each item in `tags` is `(tag_id, weight, rationale)` with `weight` in `1..=10`.
+pub async fn replace_entry_tags(
+    pool: &SqlitePool,
+    entry_id: &str,
+    tags: &[(String, i64, Option<String>)],
+) -> Result<Vec<EntryTag>, CoreError> {
+    if get_entry(pool, entry_id).await?.is_none() {
+        return Err(CoreError::NotFound(format!(
+            "entry with id '{entry_id}' not found"
+        )));
+    }
+
+    for (_, weight, _) in tags {
+        if !(1..=10).contains(weight) {
+            return Err(CoreError::Validation(format!(
+                "entry tag weight must be between 1 and 10, got {weight}"
+            )));
+        }
+    }
+
+    let mut tx = pool.begin().await.map_err(CoreError::Database)?;
+
+    sqlx::query("DELETE FROM entry_tags WHERE entry_id = ?")
+        .bind(entry_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(CoreError::Database)?;
+
+    for (tag_id, weight, rationale) in tags {
+        let rationale_trimmed = rationale
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        sqlx::query(
+            "INSERT INTO entry_tags (entry_id, tag_id, weight, rationale) \
+             VALUES (?, ?, ?, ?) \
+             ON CONFLICT(entry_id, tag_id) DO UPDATE SET \
+                 weight = excluded.weight, \
+                 rationale = excluded.rationale",
+        )
+        .bind(entry_id)
+        .bind(tag_id)
+        .bind(*weight)
+        .bind(&rationale_trimmed)
+        .execute(&mut *tx)
+        .await
+        .map_err(CoreError::Database)?;
+    }
+
+    tx.commit().await.map_err(CoreError::Database)?;
+
+    list_entry_tags(pool, entry_id).await
+}
+
 /// Disassociate a tag from an entry.
 pub async fn delete_entry_tag(
     pool: &SqlitePool,
@@ -945,6 +1072,55 @@ pub async fn list_highlight_tags(
     .fetch_all(pool)
     .await
     .map_err(CoreError::Database)
+}
+
+/// Replace all tag associations for a highlight atomically in a transaction.
+///
+/// Each item in `tags` is `(tag_id, weight)` with `weight` in `1..=10`.
+pub async fn replace_highlight_tags(
+    pool: &SqlitePool,
+    highlight_id: &str,
+    tags: &[(String, i64)],
+) -> Result<Vec<HighlightTag>, CoreError> {
+    if get_highlight(pool, highlight_id).await?.is_none() {
+        return Err(CoreError::NotFound(format!(
+            "highlight with id '{highlight_id}' not found"
+        )));
+    }
+
+    for (_, weight) in tags {
+        if !(1..=10).contains(weight) {
+            return Err(CoreError::Validation(format!(
+                "highlight tag weight must be between 1 and 10, got {weight}"
+            )));
+        }
+    }
+
+    let mut tx = pool.begin().await.map_err(CoreError::Database)?;
+
+    sqlx::query("DELETE FROM highlight_tags WHERE highlight_id = ?")
+        .bind(highlight_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(CoreError::Database)?;
+
+    for (tag_id, weight) in tags {
+        sqlx::query(
+            "INSERT INTO highlight_tags (highlight_id, tag_id, weight) \
+             VALUES (?, ?, ?) \
+             ON CONFLICT(highlight_id, tag_id) DO UPDATE SET weight = excluded.weight",
+        )
+        .bind(highlight_id)
+        .bind(tag_id)
+        .bind(*weight)
+        .execute(&mut *tx)
+        .await
+        .map_err(CoreError::Database)?;
+    }
+
+    tx.commit().await.map_err(CoreError::Database)?;
+
+    list_highlight_tags(pool, highlight_id).await
 }
 
 /// Disassociate a tag from a highlight.
@@ -1126,6 +1302,39 @@ pub async fn create_application(
     get_application(pool, &id)
         .await?
         .ok_or_else(|| CoreError::NotFound(format!("application '{id}'")))
+}
+
+/// Update an application's status in the database (SPEC 5.2, SPEC 12, GUI-2, DB-2).
+pub async fn update_application_status(
+    pool: &SqlitePool,
+    app_id: &str,
+    new_status: &str,
+) -> Result<crate::models::Application, CoreError> {
+    if !crate::models::is_valid_status(new_status) {
+        return Err(CoreError::Validation(format!(
+            "invalid application status '{new_status}', expected one of: {}",
+            crate::models::VALID_STATUSES.join(", ")
+        )));
+    }
+
+    let now = now_rfc3339();
+    let result = sqlx::query("UPDATE applications SET status = ?, updated_at = ? WHERE id = ?")
+        .bind(new_status)
+        .bind(&now)
+        .bind(app_id)
+        .execute(pool)
+        .await
+        .map_err(CoreError::Database)?;
+
+    if result.rows_affected() == 0 {
+        return Err(CoreError::NotFound(format!(
+            "application with id '{app_id}' not found"
+        )));
+    }
+
+    get_application(pool, app_id)
+        .await?
+        .ok_or_else(|| CoreError::NotFound(format!("application with id '{app_id}' not found")))
 }
 
 pub async fn get_artifact(
@@ -2397,5 +2606,146 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(!old_default.is_default);
+    }
+
+    #[tokio::test]
+    async fn test_update_skill_and_upsert_tag_and_replace_tags_and_app_status() {
+        let (_dir, pool) = setup_test_db().await;
+
+        // update_skill passing & failing
+        let skill = add_skill(&pool, "Rust", Some("Languages"), 1)
+            .await
+            .expect("add_skill");
+        let updated = update_skill(
+            &pool,
+            &Skill {
+                id: skill.id.clone(),
+                name: "Rust (Async)".into(),
+                category: Some("Systems".into()),
+                sort_order: 2,
+            },
+        )
+        .await
+        .expect("update_skill");
+        assert_eq!(updated.name, "Rust (Async)");
+        assert_eq!(updated.category.as_deref(), Some("Systems"));
+        assert_eq!(updated.sort_order, 2);
+
+        let missing_skill = update_skill(
+            &pool,
+            &Skill {
+                id: "missing-id".into(),
+                name: "Go".into(),
+                category: None,
+                sort_order: 0,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(missing_skill, CoreError::NotFound(_)));
+
+        // upsert_tag normalises slug (DB-9) and updates label idempotently
+        let tag1 = upsert_tag(&pool, "Distributed Systems", None)
+            .await
+            .expect("upsert_tag create");
+        assert_eq!(tag1.slug, "distributed-systems");
+        assert_eq!(tag1.label, "Distributed Systems");
+
+        let tag1_updated = upsert_tag(&pool, "distributed_systems", Some("Distributed Sys"))
+            .await
+            .expect("upsert_tag update");
+        assert_eq!(tag1_updated.id, tag1.id);
+        assert_eq!(tag1_updated.label, "Distributed Sys");
+
+        assert!(matches!(
+            upsert_tag(&pool, "!!!", None).await.unwrap_err(),
+            CoreError::Validation(_)
+        ));
+
+        // replace_entry_tags & replace_highlight_tags
+        let entry = create_entry(
+            &pool,
+            &NewEntry {
+                id: None,
+                kind: EntryKind::Project,
+                title: "KV Store".into(),
+                organisation: None,
+                location: None,
+                url: None,
+                description: None,
+                start_month: None,
+                end_month: None,
+                sort_order: None,
+                archived_at: None,
+            },
+        )
+        .await
+        .unwrap();
+        let hl = create_highlight(
+            &pool,
+            &NewHighlight {
+                id: None,
+                entry_id: entry.id.clone(),
+                body: "Built Raft consensus".into(),
+                sort_order: None,
+                archived_at: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        let tag2 = upsert_tag(&pool, "Rust", None).await.unwrap();
+        let etags = replace_entry_tags(
+            &pool,
+            &entry.id,
+            &[(tag1.id.clone(), 9, Some("Core".into()))],
+        )
+        .await
+        .unwrap();
+        assert_eq!(etags.len(), 1);
+        assert_eq!(etags[0].tag_id, tag1.id);
+
+        // Replacing removes previous tag1 and keeps only tag2
+        let etags2 = replace_entry_tags(&pool, &entry.id, &[(tag2.id.clone(), 8, None)])
+            .await
+            .unwrap();
+        assert_eq!(etags2.len(), 1);
+        assert_eq!(etags2[0].tag_id, tag2.id);
+
+        // Weight out of range fails
+        assert!(matches!(
+            replace_entry_tags(&pool, &entry.id, &[(tag2.id.clone(), 11, None)])
+                .await
+                .unwrap_err(),
+            CoreError::Validation(_)
+        ));
+
+        let htags = replace_highlight_tags(&pool, &hl.id, &[(tag2.id.clone(), 10)])
+            .await
+            .unwrap();
+        assert_eq!(htags.len(), 1);
+        assert_eq!(htags[0].weight, 10);
+
+        // update_application_status passing & failing
+        let app = create_application(&pool, "Acme", "Engineer", "JD", None)
+            .await
+            .unwrap();
+        let app_updated = update_application_status(&pool, &app.id, "sent")
+            .await
+            .unwrap();
+        assert_eq!(app_updated.status.as_str(), "sent");
+
+        assert!(matches!(
+            update_application_status(&pool, &app.id, "bogus")
+                .await
+                .unwrap_err(),
+            CoreError::Validation(_)
+        ));
+        assert!(matches!(
+            update_application_status(&pool, "missing-app", "sent")
+                .await
+                .unwrap_err(),
+            CoreError::NotFound(_)
+        ));
     }
 }

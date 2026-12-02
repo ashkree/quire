@@ -114,11 +114,28 @@ async fn test_mcp_server_skeleton_and_read_tools_protocol() {
     assert_eq!(resp2["id"], 2);
     let tools = resp2["result"]["tools"].as_array().expect("tools array");
     let tool_names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    // Default `quire --mcp` (without --allow-vault-writes) exposes ONLY the 5 core tools (D-031).
+    assert_eq!(tool_names.len(), 5);
     assert!(tool_names.contains(&"get_profile"));
     assert!(tool_names.contains(&"list_tags"));
     assert!(tool_names.contains(&"get_vault"));
     assert!(tool_names.contains(&"get_application"));
     assert!(tool_names.contains(&"submit_draft"));
+    for hidden in [
+        "upsert_profile",
+        "upsert_entry",
+        "upsert_highlight",
+        "list_applications",
+        "add_application",
+        "update_application_status",
+        "list_templates",
+        "finalise",
+    ] {
+        assert!(
+            !tool_names.contains(&hidden),
+            "default --mcp must not expose '{hidden}'"
+        );
+    }
 
     // 7. Call get_profile (MCP-5a)
     let profile_req = serde_json::json!({
@@ -471,6 +488,367 @@ async fn test_mcp_server_skeleton_and_read_tools_protocol() {
     assert_eq!(
         resp14["result"]["structuredContent"]["code"],
         "RENDER_ERROR"
+    );
+
+    drop(stdin);
+    let _ = child.kill().await;
+}
+
+#[tokio::test]
+async fn test_mcp_allow_vault_writes_protocol() {
+    let data_dir = TempDir::new().expect("data dir");
+
+    // Spawn quire --mcp --allow-vault-writes on a fresh database
+    let mut child = Command::new(env!("CARGO_BIN_EXE_quire"))
+        .args(["--mcp", "--allow-vault-writes"])
+        .env("QUIRE_DATA_DIR", data_dir.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn quire --mcp --allow-vault-writes");
+
+    let mut stdin = child.stdin.take().expect("stdin");
+    let stdout = child.stdout.take().expect("stdout");
+    let mut reader = BufReader::new(stdout).lines();
+
+    async fn send_rpc(
+        stdin: &mut tokio::process::ChildStdin,
+        reader: &mut tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
+        req: serde_json::Value,
+    ) -> serde_json::Value {
+        stdin
+            .write_all(format!("{req}\n").as_bytes())
+            .await
+            .expect("write rpc");
+        stdin.flush().await.expect("flush rpc");
+        let line = reader
+            .next_line()
+            .await
+            .expect("read stdout line")
+            .expect("stdout line exists");
+        serde_json::from_str(&line).expect("INV-4: stdout line must be valid JSON-RPC")
+    }
+
+    // 1. Initialize
+    let init_resp = send_rpc(
+        &mut stdin,
+        &mut reader,
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": { "name": "test-write-client", "version": "1.0.0" }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(init_resp["id"], 1);
+    let instructions = init_resp["result"]["instructions"].as_str().unwrap();
+    assert!(instructions.contains("--allow-vault-writes"));
+
+    // Send initialized notification
+    stdin
+        .write_all(
+            format!(
+                "{}\n",
+                serde_json::json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })
+            )
+            .as_bytes(),
+        )
+        .await
+        .expect("write notif");
+    stdin.flush().await.expect("flush notif");
+
+    // 2. tools/list contains all 21 tools and NEVER finalise (INV-1, D-031)
+    let list_resp = send_rpc(
+        &mut stdin,
+        &mut reader,
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/list",
+            "params": {}
+        }),
+    )
+    .await;
+    let tools = list_resp["result"]["tools"]
+        .as_array()
+        .expect("tools array");
+    let tool_names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(tool_names.len(), 21);
+    for expected in [
+        "get_profile",
+        "list_tags",
+        "get_vault",
+        "get_application",
+        "submit_draft",
+        "upsert_profile",
+        "upsert_link",
+        "delete_link",
+        "upsert_skill",
+        "archive_skill",
+        "upsert_entry",
+        "archive_entry",
+        "upsert_highlight",
+        "archive_highlight",
+        "upsert_tag",
+        "set_entry_tags",
+        "set_highlight_tags",
+        "list_applications",
+        "add_application",
+        "update_application_status",
+        "list_templates",
+    ] {
+        assert!(
+            tool_names.contains(&expected),
+            "write mode must expose '{expected}'"
+        );
+    }
+    assert!(
+        !tool_names.iter().any(|n| n.contains("finalis")),
+        "INV-1: finalise must never be exposed via MCP"
+    );
+
+    // 3. Round-trip write + read: upsert_profile -> get_profile
+    let upsert_prof = send_rpc(
+        &mut stdin,
+        &mut reader,
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "upsert_profile",
+                "arguments": {
+                    "full_name": "Samira Patel",
+                    "email": "samira@example.com",
+                    "location": "London, UK",
+                    "headline": "Staff Systems Engineer"
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(upsert_prof["result"]["isError"], false);
+
+    let get_prof = send_rpc(
+        &mut stdin,
+        &mut reader,
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": { "name": "get_profile", "arguments": {} }
+        }),
+    )
+    .await;
+    assert_eq!(get_prof["result"]["isError"], false);
+    assert_eq!(
+        get_prof["result"]["structuredContent"]["profile"]["full_name"],
+        "Samira Patel"
+    );
+
+    // 4. Round-trip entry + highlight + tag -> get_vault
+    let upsert_entry = send_rpc(
+        &mut stdin,
+        &mut reader,
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {
+                "name": "upsert_entry",
+                "arguments": {
+                    "kind": "experience",
+                    "title": "Senior Rust Engineer",
+                    "organisation": "Northstar Labs",
+                    "start_month": "2023-01",
+                    "summary": "Core networking team"
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(upsert_entry["result"]["isError"], false);
+    let entry_id = upsert_entry["result"]["structuredContent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let upsert_hl = send_rpc(
+        &mut stdin,
+        &mut reader,
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": {
+                "name": "upsert_highlight",
+                "arguments": {
+                    "entry_id": entry_id,
+                    "body": "Cut tail latency by 35% in packet router"
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(upsert_hl["result"]["isError"], false);
+
+    let set_tags = send_rpc(
+        &mut stdin,
+        &mut reader,
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": {
+                "name": "set_entry_tags",
+                "arguments": {
+                    "entry_id": entry_id,
+                    "tags": [{ "tag": "Rust Networking", "weight": 9 }]
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(set_tags["result"]["isError"], false);
+
+    let vault_resp = send_rpc(
+        &mut stdin,
+        &mut reader,
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 8,
+            "method": "tools/call",
+            "params": {
+                "name": "get_vault",
+                "arguments": { "tags": ["rust-networking"] }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(vault_resp["result"]["isError"], false);
+    let vault_entries = vault_resp["result"]["structuredContent"]["entries"]
+        .as_array()
+        .unwrap();
+    assert_eq!(vault_entries.len(), 1);
+    assert_eq!(vault_entries[0]["score"], 9);
+    assert_eq!(
+        vault_entries[0]["highlights"][0]["body"],
+        "Cut tail latency by 35% in packet router"
+    );
+
+    // 5. Round-trip tracker: add_application -> update_application_status -> list_applications
+    let add_app = send_rpc(
+        &mut stdin,
+        &mut reader,
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "tools/call",
+            "params": {
+                "name": "add_application",
+                "arguments": {
+                    "company": "Helios Systems",
+                    "role": "Staff Engineer",
+                    "jd_text": "Build high-throughput distributed systems in Rust.",
+                    "source_url": "https://helios.example.com/jobs/7"
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(add_app["result"]["isError"], false);
+    let app_id = add_app["result"]["structuredContent"]["application"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let upd_status = send_rpc(
+        &mut stdin,
+        &mut reader,
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": {
+                "name": "update_application_status",
+                "arguments": {
+                    "application_id": app_id,
+                    "status": "sent"
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(upd_status["result"]["isError"], false);
+    assert_eq!(upd_status["result"]["structuredContent"]["status"], "sent");
+
+    let list_apps = send_rpc(
+        &mut stdin,
+        &mut reader,
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "tools/call",
+            "params": {
+                "name": "list_applications",
+                "arguments": { "status": "sent" }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(list_apps["result"]["isError"], false);
+    let apps = list_apps["result"]["structuredContent"]["applications"]
+        .as_array()
+        .unwrap();
+    assert_eq!(apps.len(), 1);
+    assert_eq!(apps[0]["id"], app_id);
+
+    // 6. list_templates returns default template
+    let tmpl_resp = send_rpc(
+        &mut stdin,
+        &mut reader,
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 12,
+            "method": "tools/call",
+            "params": { "name": "list_templates", "arguments": {} }
+        }),
+    )
+    .await;
+    assert_eq!(tmpl_resp["result"]["isError"], false);
+    assert!(!tmpl_resp["result"]["structuredContent"]["templates"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+
+    // 7. Invalid status rejected cleanly
+    let bad_status = send_rpc(
+        &mut stdin,
+        &mut reader,
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 13,
+            "method": "tools/call",
+            "params": {
+                "name": "update_application_status",
+                "arguments": {
+                    "application_id": app_id,
+                    "status": "hired"
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(bad_status["result"]["isError"], true);
+    assert_eq!(
+        bad_status["result"]["structuredContent"]["code"],
+        "INVALID_ARGUMENT"
     );
 
     drop(stdin);

@@ -26,6 +26,10 @@ struct Cli {
     /// Run the MCP server on stdio
     #[arg(long)]
     mcp: bool,
+
+    /// Expose profile/vault write and application-tracker MCP tools (requires --mcp, D-031)
+    #[arg(long, default_value_t = false)]
+    allow_vault_writes: bool,
 }
 
 #[derive(Subcommand, Debug)]
@@ -174,7 +178,7 @@ fn main() -> ExitCode {
     rt.block_on(async move {
         // ARCH-3, INV-4, MCP-1: In --mcp mode, enter stdio MCP server before any GUI code
         if cli.mcp {
-            return run_mcp().await;
+            return run_mcp(cli.allow_vault_writes).await;
         }
 
         match cli.command {
@@ -214,7 +218,7 @@ fn main() -> ExitCode {
     })
 }
 
-async fn run_mcp() -> ExitCode {
+async fn run_mcp(allow_vault_writes: bool) -> ExitCode {
     // MCP-2, INV-4: Ensure tracing logs exclusively to stderr. Stdout is strictly for JSON-RPC.
     let env_filter = tracing_subscriber::EnvFilter::try_from_env("QUIRE_LOG")
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
@@ -239,7 +243,7 @@ async fn run_mcp() -> ExitCode {
         }
     };
 
-    match quire_mcp::run_stdio_server(pool).await {
+    match quire_mcp::run_stdio_server(pool, allow_vault_writes).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             tracing::error!("MCP server error: {}", err);

@@ -362,6 +362,22 @@ pub struct Template {
 // Application, AgentRun & Artifact Models
 // ---------------------------------------------------------------------------
 
+/// Allowed application status values per SPEC 5.2.
+pub const VALID_STATUSES: [&str; 7] = [
+    "new",
+    "drafted",
+    "sent",
+    "interview",
+    "offer",
+    "rejected",
+    "withdrawn",
+];
+
+/// Validate whether an application status string is one of `VALID_STATUSES` (SPEC 5.2).
+pub fn is_valid_status(status: &str) -> bool {
+    VALID_STATUSES.contains(&status)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, sqlx::Type)]
 #[sqlx(rename_all = "snake_case")]
 #[serde(rename_all = "snake_case")]

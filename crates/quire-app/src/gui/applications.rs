@@ -1,30 +1,14 @@
 //! Applications screen with intake confirmation flow (SPEC 12, GUI-2, INTAKE-1, INTAKE-3, INTAKE-5, INTAKE-6).
 
 use dioxus::prelude::*;
-use quire_core::now_rfc3339;
 use quire_core::sqlx::SqlitePool;
 use quire_core::{
     intake_application_with_fetched_at, list_applications, ApplicationSummary, CoreError,
     FetchOptions, QuirePaths, Settings, MAX_JD_CHARS,
 };
+pub use quire_core::{is_valid_status, update_application_status, VALID_STATUSES};
 
 use crate::gui::{GuiContext, Tab};
-
-/// Allowed application status values per SPEC 5.2.
-pub const VALID_STATUSES: [&str; 7] = [
-    "new",
-    "drafted",
-    "sent",
-    "interview",
-    "offer",
-    "rejected",
-    "withdrawn",
-];
-
-/// Helper to validate if a status string is valid.
-pub fn is_valid_status(status: &str) -> bool {
-    VALID_STATUSES.contains(&status)
-}
 
 /// Compute client-side intake warnings before saving (INTAKE-5, INTAKE-6).
 pub fn check_intake_warnings(jd_text: &str, is_duplicate_url: bool) -> Vec<String> {
@@ -61,30 +45,6 @@ pub fn validate_intake_inputs(
     if jd_text.trim().is_empty() {
         return Err("Job description text cannot be empty.");
     }
-    Ok(())
-}
-
-/// Update an application's status in the database (SPEC 12, GUI-2).
-pub async fn update_application_status(
-    pool: &SqlitePool,
-    app_id: &str,
-    new_status: &str,
-) -> Result<(), CoreError> {
-    if !is_valid_status(new_status) {
-        return Err(CoreError::Validation(format!(
-            "Invalid status '{new_status}'"
-        )));
-    }
-
-    let now = now_rfc3339();
-    sqlx::query("UPDATE applications SET status = ?, updated_at = ? WHERE id = ?")
-        .bind(new_status)
-        .bind(&now)
-        .bind(app_id)
-        .execute(pool)
-        .await
-        .map_err(CoreError::Database)?;
-
     Ok(())
 }
 
