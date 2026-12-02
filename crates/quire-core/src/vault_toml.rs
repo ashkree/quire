@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
-use sqlx::SqlitePool;
+use sqlx::{SqliteConnection, SqlitePool};
 use toml::Spanned;
 use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value};
 
@@ -804,50 +804,148 @@ fn validate_spanned_vault(
 }
 
 // ---------------------------------------------------------------------------
-// VAULT-4 Artifact Reference Check
+// VAULT-4 / DB-6 Artifact Reference Checks
 // ---------------------------------------------------------------------------
 
-async fn check_vault4_final_artifact_references(
-    pool: &SqlitePool,
-    vault: &ValidatedVault,
-) -> Result<(), CoreError> {
-    // VAULT-4: Inspect artifacts WHERE state = 'final'.
-    // If any final artifact references an entry or highlight omitted from the incoming TOML,
-    // refuse import with an error naming the referenced entry or highlight.
-    let selections: Vec<String> =
-        sqlx::query_scalar("SELECT selection_json FROM artifacts WHERE state = 'final'")
-            .fetch_all(pool)
-            .await
-            .map_err(CoreError::Database)?;
+/// Entry and highlight ids named in artifact selections.
+#[derive(Debug, Default)]
+struct ReferencedIds {
+    entries: HashSet<String>,
+    highlights: HashSet<String>,
+}
 
+/// Collect the entry and highlight ids referenced by artifacts, optionally only final ones.
+async fn referenced_ids(
+    conn: &mut SqliteConnection,
+    final_only: bool,
+) -> Result<ReferencedIds, CoreError> {
+    let sql = if final_only {
+        "SELECT selection_json FROM artifacts WHERE state = 'final'"
+    } else {
+        "SELECT selection_json FROM artifacts"
+    };
+    let selections: Vec<String> = sqlx::query_scalar(sql)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(CoreError::Database)?;
+
+    let mut ids = ReferencedIds::default();
     for sel_json in selections {
-        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&sel_json) {
-            if let Some(entries) = val.get("entries").and_then(|e| e.as_array()) {
-                for entry in entries {
-                    if let Some(eid) = entry.get("entry_id").and_then(|id| id.as_str()) {
-                        if !vault.declared_entry_ids.contains(eid) {
-                            return Err(CoreError::ReferencedByArtifact(format!(
-                                "final artifact references entry '{eid}' which is omitted from incoming vault (VAULT-4)"
-                            )));
-                        }
-                    }
-                    if let Some(hids) = entry.get("highlight_ids").and_then(|h| h.as_array()) {
-                        for hid in hids {
-                            if let Some(s) = hid.as_str() {
-                                if !vault.declared_highlight_ids.contains(s) {
-                                    return Err(CoreError::ReferencedByArtifact(format!(
-                                        "final artifact references highlight '{s}' which is omitted from incoming vault (VAULT-4)"
-                                    )));
-                                }
-                            }
-                        }
-                    }
-                }
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(&sel_json) else {
+            continue;
+        };
+        let Some(entries) = val.get("entries").and_then(|e| e.as_array()) else {
+            continue;
+        };
+        for entry in entries {
+            if let Some(eid) = entry.get("entry_id").and_then(|id| id.as_str()) {
+                ids.entries.insert(eid.to_string());
+            }
+            if let Some(hids) = entry.get("highlight_ids").and_then(|h| h.as_array()) {
+                ids.highlights
+                    .extend(hids.iter().filter_map(|h| h.as_str()).map(str::to_string));
             }
         }
     }
+    Ok(ids)
+}
 
+/// Existing entry and highlight rows, with their archived state.
+#[derive(Debug, Default)]
+struct ExistingVaultRows {
+    /// (id, archived)
+    entries: Vec<(String, bool)>,
+    /// (id, entry_id, archived)
+    highlights: Vec<(String, String, bool)>,
+}
+
+async fn existing_vault_rows(conn: &mut SqliteConnection) -> Result<ExistingVaultRows, CoreError> {
+    let entries: Vec<(String, bool)> =
+        sqlx::query_as("SELECT id, archived_at IS NOT NULL FROM entries")
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(CoreError::Database)?;
+    let highlights: Vec<(String, String, bool)> =
+        sqlx::query_as("SELECT id, entry_id, archived_at IS NOT NULL FROM highlights")
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(CoreError::Database)?;
+    Ok(ExistingVaultRows {
+        entries,
+        highlights,
+    })
+}
+
+/// VAULT-4: refuse an import that would archive or delete an active entry or highlight
+/// a final artifact references. Rows that are already archived are left untouched by
+/// import, so omitting them from the file is not a change and is allowed.
+fn check_vault4_final_artifact_references(
+    vault: &ValidatedVault,
+    existing: &ExistingVaultRows,
+    final_refs: &ReferencedIds,
+) -> Result<(), CoreError> {
+    for (id, archived) in &existing.entries {
+        if !archived && final_refs.entries.contains(id) && !vault.declared_entry_ids.contains(id) {
+            return Err(CoreError::ReferencedByArtifact(format!(
+                "final artifact references entry '{id}' which is omitted from incoming vault (VAULT-4); keep that entry, with its id, in the file"
+            )));
+        }
+    }
+    for (id, _, archived) in &existing.highlights {
+        if !archived
+            && final_refs.highlights.contains(id)
+            && !vault.declared_highlight_ids.contains(id)
+        {
+            return Err(CoreError::ReferencedByArtifact(format!(
+                "final artifact references highlight '{id}' which is omitted from incoming vault (VAULT-4); keep that highlight, with its id, in the file"
+            )));
+        }
+    }
     Ok(())
+}
+
+/// Rows absent from the incoming file that import keeps (archived) instead of deleting.
+#[derive(Debug, Default)]
+struct KeptRows {
+    entries: HashSet<String>,
+    highlights: HashSet<String>,
+}
+
+/// DB-6, D-025: a row absent from the file is hard-deleted only when no artifact references it.
+/// Referenced rows are archived instead, and rows that are already archived (which export
+/// omits) are kept, so an export/import round trip never destroys them. Pure, for testing.
+fn rows_to_keep(
+    vault: &ValidatedVault,
+    existing: &ExistingVaultRows,
+    any_refs: &ReferencedIds,
+) -> KeptRows {
+    let mut kept = KeptRows::default();
+    for (id, archived) in &existing.entries {
+        if !vault.declared_entry_ids.contains(id) && (*archived || any_refs.entries.contains(id)) {
+            kept.entries.insert(id.clone());
+        }
+    }
+    for (id, entry_id, archived) in &existing.highlights {
+        if !vault.declared_highlight_ids.contains(id)
+            && (*archived || any_refs.highlights.contains(id))
+        {
+            kept.highlights.insert(id.clone());
+            // A kept highlight needs its parent row, or the cascade would delete it.
+            if !vault.declared_entry_ids.contains(entry_id) {
+                kept.entries.insert(entry_id.clone());
+            }
+        }
+    }
+    kept
+}
+
+fn json_id_list<'a>(ids: impl IntoIterator<Item = &'a String>) -> String {
+    serde_json::Value::Array(
+        ids.into_iter()
+            .map(|id| serde_json::Value::String(id.clone()))
+            .collect(),
+    )
+    .to_string()
 }
 
 // ---------------------------------------------------------------------------
@@ -885,29 +983,80 @@ pub async fn import_vault_from_toml(
         }
     };
 
-    // 3. Inspect final artifacts in database (VAULT-4)
-    check_vault4_final_artifact_references(pool, &validated).await?;
-
-    // 4. Execute atomic replacement in one transaction (VAULT-2)
+    // 3. Execute the replacement in one transaction (VAULT-2). The reference checks read
+    // inside it so they see the same state the writes apply to.
     let mut tx = pool.begin().await.map_err(CoreError::Database)?;
 
-    // Clear existing vault tables
-    sqlx::query("DELETE FROM highlight_tags")
+    let existing = existing_vault_rows(&mut tx).await?;
+    let final_refs = referenced_ids(&mut tx, true).await?;
+    check_vault4_final_artifact_references(&validated, &existing, &final_refs)?;
+    let any_refs = referenced_ids(&mut tx, false).await?;
+    let kept = rows_to_keep(&validated, &existing, &any_refs);
+
+    let now = now_rfc3339();
+
+    // DB-6: archive kept rows that are still active; they leave the vault but stay
+    // resolvable for the artifacts that name them.
+    let kept_entries_json = json_id_list(&kept.entries);
+    let kept_highlights_json = json_id_list(&kept.highlights);
+    sqlx::query(
+        "UPDATE entries SET archived_at = ?, updated_at = ? \
+         WHERE archived_at IS NULL AND id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(&now)
+    .bind(&now)
+    .bind(&kept_entries_json)
+    .execute(&mut *tx)
+    .await
+    .map_err(CoreError::Database)?;
+    sqlx::query(
+        "UPDATE highlights SET archived_at = ?, updated_at = ? \
+         WHERE archived_at IS NULL AND id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(&now)
+    .bind(&now)
+    .bind(&kept_highlights_json)
+    .execute(&mut *tx)
+    .await
+    .map_err(CoreError::Database)?;
+
+    // Tag links of rows in the file are rewritten below; kept rows keep theirs.
+    sqlx::query(
+        "DELETE FROM highlight_tags WHERE highlight_id NOT IN (SELECT value FROM json_each(?))",
+    )
+    .bind(&kept_highlights_json)
+    .execute(&mut *tx)
+    .await
+    .map_err(CoreError::Database)?;
+    sqlx::query("DELETE FROM entry_tags WHERE entry_id NOT IN (SELECT value FROM json_each(?))")
+        .bind(&kept_entries_json)
         .execute(&mut *tx)
         .await
         .map_err(CoreError::Database)?;
-    sqlx::query("DELETE FROM entry_tags")
-        .execute(&mut *tx)
-        .await
-        .map_err(CoreError::Database)?;
-    sqlx::query("DELETE FROM highlights")
-        .execute(&mut *tx)
-        .await
-        .map_err(CoreError::Database)?;
-    sqlx::query("DELETE FROM entries")
-        .execute(&mut *tx)
-        .await
-        .map_err(CoreError::Database)?;
+
+    // Hard-delete only unreferenced rows absent from the file (DB-6). Rows in the file are
+    // upserted below rather than deleted, so the cascade never reaches kept highlights.
+    let declared_entries_json = json_id_list(&validated.declared_entry_ids);
+    let declared_highlights_json = json_id_list(&validated.declared_highlight_ids);
+    sqlx::query(
+        "DELETE FROM highlights WHERE id NOT IN (SELECT value FROM json_each(?)) \
+         AND id NOT IN (SELECT value FROM json_each(?))",
+    )
+    .bind(&kept_highlights_json)
+    .bind(&declared_highlights_json)
+    .execute(&mut *tx)
+    .await
+    .map_err(CoreError::Database)?;
+    sqlx::query(
+        "DELETE FROM entries WHERE id NOT IN (SELECT value FROM json_each(?)) \
+         AND id NOT IN (SELECT value FROM json_each(?))",
+    )
+    .bind(&kept_entries_json)
+    .bind(&declared_entries_json)
+    .execute(&mut *tx)
+    .await
+    .map_err(CoreError::Database)?;
+
     sqlx::query("DELETE FROM skills")
         .execute(&mut *tx)
         .await
@@ -916,16 +1065,10 @@ pub async fn import_vault_from_toml(
         .execute(&mut *tx)
         .await
         .map_err(CoreError::Database)?;
-    sqlx::query("DELETE FROM tags")
-        .execute(&mut *tx)
-        .await
-        .map_err(CoreError::Database)?;
     sqlx::query("DELETE FROM profile")
         .execute(&mut *tx)
         .await
         .map_err(CoreError::Database)?;
-
-    let now = now_rfc3339();
 
     // Insert profile
     sqlx::query(
@@ -958,22 +1101,28 @@ pub async fn import_vault_from_toml(
         .map_err(CoreError::Database)?;
     }
 
-    // Insert tags
+    // Upsert tags by slug so existing ids (and kept rows' tag links) survive; drop the rest.
     let mut tag_slug_to_id: HashMap<String, String> = HashMap::new();
     for tag in &validated.tags {
-        let tag_id = new_id();
-        sqlx::query(
-            "INSERT INTO tags (id, slug, label) \
-             VALUES (?, ?, ?)",
+        let tag_id: String = sqlx::query_scalar(
+            "INSERT INTO tags (id, slug, label) VALUES (?, ?, ?) \
+             ON CONFLICT(slug) DO UPDATE SET label = excluded.label \
+             RETURNING id",
         )
-        .bind(&tag_id)
+        .bind(new_id())
         .bind(&tag.norm_slug)
         .bind(&tag.label)
-        .execute(&mut *tx)
+        .fetch_one(&mut *tx)
         .await
         .map_err(CoreError::Database)?;
         tag_slug_to_id.insert(tag.norm_slug.clone(), tag_id);
     }
+    let incoming_slugs_json = json_id_list(tag_slug_to_id.keys());
+    sqlx::query("DELETE FROM tags WHERE slug NOT IN (SELECT value FROM json_each(?))")
+        .bind(&incoming_slugs_json)
+        .execute(&mut *tx)
+        .await
+        .map_err(CoreError::Database)?;
 
     // Insert skills
     for (i, skill) in validated.skills.iter().enumerate() {
@@ -991,7 +1140,7 @@ pub async fn import_vault_from_toml(
         .map_err(CoreError::Database)?;
     }
 
-    // Insert entries and highlights
+    // Upsert entries and highlights. Rows in the file are active, so archived_at is cleared.
     let mut total_highlights = 0;
     for (i, entry) in validated.entries.iter().enumerate() {
         // VAULT-3: Preserve ID if present, generate new UUIDv7 if absent
@@ -999,8 +1148,14 @@ pub async fn import_vault_from_toml(
 
         sqlx::query(
             "INSERT INTO entries (id, kind, title, organisation, location, url, description, \
-             start_month, end_month, sort_order, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             start_month, end_month, sort_order, archived_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?) \
+             ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, title = excluded.title, \
+             organisation = excluded.organisation, location = excluded.location, \
+             url = excluded.url, description = excluded.description, \
+             start_month = excluded.start_month, end_month = excluded.end_month, \
+             sort_order = excluded.sort_order, archived_at = NULL, \
+             updated_at = excluded.updated_at",
         )
         .bind(&entry_id)
         .bind(&entry.kind)
@@ -1018,7 +1173,7 @@ pub async fn import_vault_from_toml(
         .map_err(CoreError::Database)?;
 
         for et in &entry.tags {
-            let tag_id = tag_slug_to_id.get(&et.norm_slug).unwrap();
+            let tag_id = lookup_tag_id(&tag_slug_to_id, &et.norm_slug)?;
             sqlx::query(
                 "INSERT INTO entry_tags (entry_id, tag_id, weight, rationale) \
                  VALUES (?, ?, ?, ?)",
@@ -1038,8 +1193,11 @@ pub async fn import_vault_from_toml(
             let hl_id = hl.id.clone().unwrap_or_else(new_id);
 
             sqlx::query(
-                "INSERT INTO highlights (id, entry_id, body, sort_order, updated_at) \
-                 VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO highlights (id, entry_id, body, sort_order, archived_at, updated_at) \
+                 VALUES (?, ?, ?, ?, NULL, ?) \
+                 ON CONFLICT(id) DO UPDATE SET entry_id = excluded.entry_id, \
+                 body = excluded.body, sort_order = excluded.sort_order, archived_at = NULL, \
+                 updated_at = excluded.updated_at",
             )
             .bind(&hl_id)
             .bind(&entry_id)
@@ -1051,7 +1209,7 @@ pub async fn import_vault_from_toml(
             .map_err(CoreError::Database)?;
 
             for ht in &hl.tags {
-                let tag_id = tag_slug_to_id.get(&ht.norm_slug).unwrap();
+                let tag_id = lookup_tag_id(&tag_slug_to_id, &ht.norm_slug)?;
                 sqlx::query(
                     "INSERT INTO highlight_tags (highlight_id, tag_id, weight) \
                      VALUES (?, ?, ?)",
@@ -1075,6 +1233,19 @@ pub async fn import_vault_from_toml(
         skills_count: validated.skills.len(),
         entries_count: validated.entries.len(),
         highlights_count: total_highlights,
+    })
+}
+
+/// Validation guarantees every tag slug on an entry or highlight is declared in `[[tags]]`;
+/// this turns a broken guarantee into an error instead of a panic.
+fn lookup_tag_id<'a>(
+    tag_slug_to_id: &'a HashMap<String, String>,
+    slug: &str,
+) -> Result<&'a String, CoreError> {
+    tag_slug_to_id.get(slug).ok_or_else(|| {
+        CoreError::Validation(format!(
+            "tag slug '{slug}' is not defined in [[tags]]; add it there before using it"
+        ))
     })
 }
 
@@ -1674,6 +1845,175 @@ email = "replaced@example.com"
 
         let exported = export_vault_to_toml(&pool).await.unwrap();
         assert!(exported.contains("Replaced Profile"));
+
+        // DB-6: the draft still references the entry, so it is archived, not deleted.
+        let archived: Option<String> =
+            sqlx::query_scalar("SELECT archived_at FROM entries WHERE id = ?")
+                .bind(entry_id)
+                .fetch_one(&pool)
+                .await
+                .expect("referenced entry must still exist");
+        assert!(archived.is_some(), "referenced entry must be archived");
+    }
+
+    async fn insert_artifact(pool: &SqlitePool, art_id: &str, state: &str, selection: &str) {
+        let app_id = format!("app-{art_id}");
+        sqlx::query(
+            "INSERT INTO applications (id, company, role, jd_text, created_at, updated_at) \
+             VALUES (?, 'Co', 'Role', 'JD', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+        )
+        .bind(&app_id)
+        .execute(pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO artifacts (id, application_id, version, state, selection_json, resolved_json, \
+             template_source, template_sha256, typst_version, quire_version, pdf_bytes, pdf_sha256, \
+             page_count, created_by, created_at) \
+             VALUES (?, ?, 1, ?, ?, '{}', 'src', 'hash', '0.15.1', '0.1.0', X'', 'hash', 1, 'user', '2026-01-01T00:00:00Z')",
+        )
+        .bind(art_id)
+        .bind(&app_id)
+        .bind(state)
+        .bind(selection)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    const TWO_ENTRY_VAULT: &str = r#"[profile]
+full_name = "Pat Example"
+email = "pat@example.com"
+
+[[tags]]
+slug = "rust"
+label = "Rust"
+
+[[entries]]
+id = "019335a0-2000-7000-8000-000000000001"
+kind = "experience"
+title = "Kept Job"
+organisation = "Acme"
+start = "2023-01"
+tags = [{ slug = "rust", weight = 7 }]
+
+[[entries.highlights]]
+id = "019335a0-2000-7000-8000-000000000002"
+body = "Kept highlight"
+
+[[entries]]
+id = "019335a0-2000-7000-8000-000000000003"
+kind = "project"
+title = "Old Project"
+"#;
+
+    // DB-6 failing side: an unreferenced entry absent from the file is hard-deleted.
+    #[tokio::test]
+    async fn test_import_hard_deletes_unreferenced_omitted_entry() {
+        let (_dir, pool) = create_test_pool().await;
+        import_vault_from_toml(&pool, TWO_ENTRY_VAULT)
+            .await
+            .unwrap();
+
+        let only_first = TWO_ENTRY_VAULT
+            .split("\n[[entries]]\nid = \"019335a0-2000-7000-8000-000000000003\"")
+            .next()
+            .unwrap();
+        import_vault_from_toml(&pool, only_first).await.unwrap();
+
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM entries WHERE id = ?")
+            .bind("019335a0-2000-7000-8000-000000000003")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+
+    // VAULT-1/VAULT-3 with DB-6: archived rows are omitted from export, and importing that
+    // export must neither delete them nor trip VAULT-4 when a final artifact names them.
+    #[tokio::test]
+    async fn test_round_trip_keeps_archived_rows_referenced_by_final_artifact() {
+        let (_dir, pool) = create_test_pool().await;
+        import_vault_from_toml(&pool, TWO_ENTRY_VAULT)
+            .await
+            .unwrap();
+        insert_artifact(
+            &pool,
+            "art-final-archived",
+            "final",
+            r#"{"summary":"S","skill_ids":[],"email":{"subject":"a","body":"b"},"entries":[{"entry_id":"019335a0-2000-7000-8000-000000000003","highlight_ids":[]}]}"#,
+        )
+        .await;
+        sqlx::query("UPDATE entries SET archived_at = '2026-02-01T00:00:00Z' WHERE id = ?")
+            .bind("019335a0-2000-7000-8000-000000000003")
+            .execute(&pool)
+            .await
+            .unwrap();
+        // Also an archived, unreferenced highlight under the kept entry.
+        sqlx::query(
+            "INSERT INTO highlights (id, entry_id, body, sort_order, archived_at, updated_at) \
+             VALUES ('019335a0-2000-7000-8000-000000000004', '019335a0-2000-7000-8000-000000000001', \
+             'Archived highlight', 5, '2026-02-01T00:00:00Z', '2026-02-01T00:00:00Z')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let exported = export_vault_to_toml(&pool).await.unwrap();
+        assert!(!exported.contains("Old Project"));
+        import_vault_from_toml(&pool, &exported)
+            .await
+            .expect("re-importing an export must succeed");
+
+        let archived_rows: i64 = sqlx::query_scalar(
+            "SELECT (SELECT COUNT(*) FROM entries WHERE archived_at IS NOT NULL) + \
+             (SELECT COUNT(*) FROM highlights WHERE archived_at IS NOT NULL)",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            archived_rows, 2,
+            "archived rows must survive the round trip"
+        );
+        assert_eq!(export_vault_to_toml(&pool).await.unwrap(), exported);
+    }
+
+    #[test]
+    fn test_rows_to_keep_keeps_referenced_and_archived_parents() {
+        let vault = ValidatedVault {
+            declared_entry_ids: ["e-in-file".to_string()].into(),
+            declared_highlight_ids: HashSet::new(),
+            ..validated_empty_vault()
+        };
+        let existing = ExistingVaultRows {
+            entries: vec![
+                ("e-in-file".into(), false),
+                ("e-unref".into(), false),
+                ("e-parent".into(), false),
+                ("e-archived".into(), true),
+            ],
+            highlights: vec![
+                ("h-ref".into(), "e-parent".into(), false),
+                ("h-unref".into(), "e-in-file".into(), false),
+            ],
+        };
+        let refs = ReferencedIds {
+            entries: HashSet::new(),
+            highlights: ["h-ref".to_string()].into(),
+        };
+        let kept = rows_to_keep(&vault, &existing, &refs);
+        assert_eq!(
+            kept.entries,
+            ["e-parent".to_string(), "e-archived".to_string()].into()
+        );
+        assert_eq!(kept.highlights, ["h-ref".to_string()].into());
+    }
+
+    fn validated_empty_vault() -> ValidatedVault {
+        let toml = "[profile]\nfull_name = \"A\"\nemail = \"a@example.com\"\n";
+        let spanned: SpannedVault = toml::from_str(toml).unwrap();
+        validate_spanned_vault(spanned, toml).unwrap()
     }
 
     #[tokio::test]

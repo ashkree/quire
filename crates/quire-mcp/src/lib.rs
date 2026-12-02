@@ -222,22 +222,7 @@ impl QuireMcpServer {
             .into_iter()
             .map(|e| {
                 let score = if has_requested_tags {
-                    let entry_max = e
-                        .tags
-                        .iter()
-                        .filter(|et| requested_tag_ids.contains(et.tag_id.as_str()))
-                        .map(|et| et.weight)
-                        .max()
-                        .unwrap_or(0);
-                    let hl_max = e
-                        .highlights
-                        .iter()
-                        .flat_map(|h| h.tags.iter())
-                        .filter(|ht| requested_tag_ids.contains(ht.tag_id.as_str()))
-                        .map(|ht| ht.weight)
-                        .max()
-                        .unwrap_or(0);
-                    std::cmp::max(entry_max, hl_max)
+                    entry_score(e, &requested_tag_ids)
                 } else {
                     0
                 };
@@ -469,6 +454,17 @@ pub fn tool_error(
     CallToolResult::structured_error(payload)
 }
 
+/// MCP-7: an entry's score is its highest entry-tag weight among the requested tags.
+/// Highlight tags do not count; they describe a bullet, not the entry.
+fn entry_score(e: &quire_core::EntryWithHighlights, requested_tag_ids: &HashSet<&str>) -> i64 {
+    e.tags
+        .iter()
+        .filter(|et| requested_tag_ids.contains(et.tag_id.as_str()))
+        .map(|et| et.weight)
+        .max()
+        .unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -558,6 +554,35 @@ mod tests {
         assert_eq!(list[0]["entry_count"], 2);
         assert_eq!(list[1]["slug"], "rust");
         assert_eq!(list[1]["entry_count"], 1);
+    }
+
+    // MCP-7: a highlight tag weighing more than the entry tag must not raise the score.
+    #[tokio::test]
+    async fn test_get_vault_score_ignores_highlight_tag_weights() {
+        let (_dir, pool, _app) = setup_test_db().await;
+        quire_core::sqlx::query(
+            "UPDATE highlight_tags SET weight = 10 WHERE highlight_id IN ( \
+               SELECT h.id FROM highlights h JOIN entries e ON e.id = h.entry_id \
+               WHERE e.title = 'B.S. in Computer Science')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let server = QuireMcpServer::new(pool);
+
+        let res = server
+            .get_vault(Parameters(GetVaultParams {
+                tags: Some(vec!["distributed-systems".to_string()]),
+                kinds: None,
+                limit: None,
+            }))
+            .await;
+        let s = res.structured_content.expect("content");
+        let entries = s["entries"].as_array().unwrap();
+        assert_eq!(entries[0]["title"], "Senior Systems Engineer");
+        assert_eq!(entries[0]["score"], 9);
+        assert_eq!(entries[1]["title"], "B.S. in Computer Science");
+        assert_eq!(entries[1]["score"], 7);
     }
 
     #[tokio::test]

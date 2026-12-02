@@ -228,3 +228,135 @@ fn test_cli_generate_nonexistent_app_fails_code_1() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("not found"));
 }
+
+#[tokio::test]
+async fn test_cli_autofill_and_generate_with_agy_runner() {
+    let data_dir = TempDir::new().expect("data dir");
+    let resume_dir = TempDir::new().expect("resume dir");
+    let resume_path = resume_dir.path().join("resume.txt");
+    std::fs::write(
+        &resume_path,
+        "Jordan Rivera - Principal Distributed Systems Engineer at Nimbus Cloud",
+    )
+    .unwrap();
+
+    // 1. Run `quire autofill <file> --runner agy`
+    let autofill_out = Command::new(env!("CARGO_BIN_EXE_quire"))
+        .env("QUIRE_DATA_DIR", data_dir.path())
+        .env("QUIRE_AGY_PATH", fake_claude_exe())
+        .env("FAKE_CLAUDE_MODE", "autofill")
+        .args(["autofill", resume_path.to_str().unwrap(), "--runner", "agy"])
+        .output()
+        .expect("quire autofill");
+
+    assert_eq!(
+        autofill_out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&autofill_out.stderr)
+    );
+    let autofill_stdout = String::from_utf8_lossy(&autofill_out.stdout);
+    assert!(autofill_stdout.contains("Auto-filled profile from"));
+
+    // 2. Verify doctor checks agy_cli when QUIRE_AGY_PATH is set
+    let doctor_out = Command::new(env!("CARGO_BIN_EXE_quire"))
+        .env("QUIRE_DATA_DIR", data_dir.path())
+        .env("QUIRE_CLAUDE_PATH", fake_claude_exe())
+        .env("QUIRE_AGY_PATH", fake_claude_exe())
+        .args(["doctor", "--json"])
+        .output()
+        .expect("quire doctor --json");
+
+    assert_eq!(doctor_out.status.code(), Some(0));
+    let report: serde_json::Value =
+        serde_json::from_slice(&doctor_out.stdout).expect("parse doctor json");
+    assert_eq!(report["all_passed"], true);
+    let checks = report["checks"].as_array().expect("checks array");
+    assert!(checks
+        .iter()
+        .any(|c| c["name"] == "agy_cli" && c["passed"] == true));
+}
+
+// AGENT-10: Ctrl-C during `quire generate` cancels the run, records it as cancelled and
+// exits 1 (CLI-1), instead of leaving the row `running`.
+#[cfg(unix)]
+#[tokio::test]
+async fn test_cli_generate_ctrl_c_cancels_run_and_records_it() {
+    let data_dir = TempDir::new().expect("data dir");
+    let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let import_out = Command::new(env!("CARGO_BIN_EXE_quire"))
+        .env("QUIRE_DATA_DIR", data_dir.path())
+        .arg("import")
+        .arg(repo_root.join("tests/fixtures/vault/full.toml"))
+        .output()
+        .expect("import");
+    assert_eq!(import_out.status.code(), Some(0));
+
+    let jd_dir = TempDir::new().expect("jd dir");
+    let jd_path = jd_dir.path().join("jd.txt");
+    std::fs::write(&jd_path, "Build reliable distributed systems.").unwrap();
+    let add_out = Command::new(env!("CARGO_BIN_EXE_quire"))
+        .env("QUIRE_DATA_DIR", data_dir.path())
+        .args(["app", "add", "--company", "Acme", "--role", "Engineer"])
+        .arg("--jd-file")
+        .arg(&jd_path)
+        .output()
+        .expect("app add");
+    assert_eq!(add_out.status.code(), Some(0));
+    let app_id = String::from_utf8_lossy(&add_out.stdout).trim().to_string();
+
+    let child = Command::new(env!("CARGO_BIN_EXE_quire"))
+        .env("QUIRE_DATA_DIR", data_dir.path())
+        .env("QUIRE_CLAUDE_PATH", fake_claude_exe())
+        .env("QUIRE_BINARY_PATH", env!("CARGO_BIN_EXE_quire"))
+        .env("FAKE_CLAUDE_MODE", "hang")
+        .args(["generate", &app_id])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn generate");
+
+    // Wait until the run row exists, so the agent process has been started.
+    let paths = quire_core::QuirePaths::from_base_dir(data_dir.path());
+    let pool = quire_core::init_pool(&paths).await.expect("init pool");
+    let mut started = false;
+    for _ in 0..100 {
+        let n: i64 = quire_core::sqlx::query_scalar(
+            "SELECT COUNT(*) FROM agent_runs WHERE state = 'running'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        if n == 1 {
+            started = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(started, "agent run never started");
+    // Give the runner a moment to spawn the child after inserting the row.
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+
+    let status = Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .expect("send SIGINT");
+    assert!(status.success());
+
+    let output = child.wait_with_output().expect("generate must exit");
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let state: String = quire_core::sqlx::query_scalar("SELECT state FROM agent_runs")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(state, "cancelled");
+}

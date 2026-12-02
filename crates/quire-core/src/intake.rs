@@ -78,7 +78,8 @@ pub fn strip_html_comments(html: &str) -> String {
 
 /// Strip matched sections (e.g. `<script>...</script>`, `<style>...</style>`, `<nav>...</nav>`, etc.) case-insensitively.
 pub fn strip_html_sections(html: &str, tags: &[&str]) -> String {
-    let lower = html.to_lowercase();
+    // ASCII-only lowering keeps byte offsets identical to `html`; tag names are ASCII.
+    let lower = html.to_ascii_lowercase();
     let mut out = String::with_capacity(html.len());
     let mut idx = 0;
     let bytes = html.as_bytes();
@@ -120,15 +121,20 @@ pub fn strip_html_sections(html: &str, tags: &[&str]) -> String {
                 }
             }
         }
-        out.push(bytes[idx] as char);
-        idx += 1;
+        // INTAKE-2: copy up to the next `<` as one slice. `<` is ASCII, so the cut
+        // always lands on a char boundary and multi-byte text survives intact.
+        let from = if bytes[idx] == b'<' { idx + 1 } else { idx };
+        let next = html[from..].find('<').map_or(len, |p| from + p);
+        out.push_str(&html[idx..next]);
+        idx = next;
     }
     out
 }
 
 /// Replace block-level tags and line-break tags with newlines.
 pub fn replace_block_tags(html: &str) -> String {
-    let lower = html.to_lowercase();
+    // ASCII-only lowering keeps byte offsets identical to `html`; tag names are ASCII.
+    let lower = html.to_ascii_lowercase();
     let mut out = String::with_capacity(html.len());
     let mut idx = 0;
     let bytes = html.as_bytes();
@@ -194,8 +200,12 @@ pub fn replace_block_tags(html: &str) -> String {
                 continue;
             }
         }
-        out.push(bytes[idx] as char);
-        idx += 1;
+        // INTAKE-2: copy up to the next `<` as one slice. `<` is ASCII, so the cut
+        // always lands on a char boundary and multi-byte text survives intact.
+        let from = if bytes[idx] == b'<' { idx + 1 } else { idx };
+        let next = html[from..].find('<').map_or(len, |p| from + p);
+        out.push_str(&html[idx..next]);
+        idx = next;
     }
     out
 }
@@ -679,6 +689,29 @@ mod tests {
         assert!(extracted.contains("Salary range: £80,000 – £95,000 © 2026."));
         assert!(extracted.contains("Experience with Tokio & async Rust"));
         assert!(extracted.contains("Knowledge of SQLite \"WAL\" mode"));
+    }
+
+    // INTAKE-2: raw (non-entity) multi-byte characters must survive extraction.
+    #[test]
+    fn test_extract_html_readable_text_keeps_raw_non_ascii() {
+        let html = "<html><head><title>x</title></head><body>\
+            <p>Entwickler:in für Zürich — €90k, 東京 ok 🚀</p>\
+            <div>İstanbul office</div><script>var a='ü';</script>\
+            <p>naïve café</p></body></html>";
+        let extracted = extract_html_readable_text(html);
+        assert_eq!(
+            extracted,
+            "Entwickler:in für Zürich — €90k, 東京 ok 🚀\n\nİstanbul office\n\nnaïve café"
+        );
+    }
+
+    #[test]
+    fn test_extract_html_readable_text_ascii_only_round_trip() {
+        // Failing case before the fix would mangle "é"; plain ASCII must stay unchanged.
+        assert_eq!(
+            extract_html_readable_text("<p>plain text</p>"),
+            "plain text"
+        );
     }
 
     #[test]

@@ -60,10 +60,9 @@ pub fn HistoryScreen() -> Element {
 
     // Fetch applications
     let pool_apps = pool.clone();
-    let refresh_val = (ctx.refresh_trigger)();
     let apps_resource = use_resource(move || {
         let pool = pool_apps.clone();
-        let _ = refresh_val;
+        let _ = (ctx.refresh_trigger)();
         async move { list_applications(&pool).await.unwrap_or_default() }
     });
 
@@ -75,11 +74,11 @@ pub fn HistoryScreen() -> Element {
 
     // Fetch artifacts for selected application
     let pool_arts = pool.clone();
-    let app_id_for_arts = effective_app_id.clone();
+    let first_app_id = applications.first().map(|a| a.id.clone());
     let arts_resource = use_resource(move || {
         let pool = pool_arts.clone();
-        let app_id = app_id_for_arts.clone();
-        let _ = refresh_val;
+        let app_id = selected_app_id().or_else(|| first_app_id.clone());
+        let _ = (ctx.refresh_trigger)();
         async move {
             if let Some(id) = app_id.as_deref() {
                 list_artifacts_for_application(&pool, id)

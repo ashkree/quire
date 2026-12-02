@@ -37,11 +37,82 @@ pub enum RunEvent {
     Finished,
 }
 
+pub mod agy;
+pub mod autofill;
 pub mod claude;
 pub mod orchestration;
 
+pub use agy::*;
+pub use autofill::*;
 pub use claude::*;
 pub use orchestration::*;
+
+/// Polymorphic agent runner supporting both Claude Code (`claude`) and Antigravity (`agy`) (D-028).
+#[derive(Debug, Clone)]
+pub enum AnyRunner {
+    Claude(ClaudeRunner),
+    Agy(AgyRunner),
+}
+
+impl AnyRunner {
+    /// Construct the configured runner (`"claude"` or `"agy"`) from settings and optional override.
+    pub fn from_settings(
+        paths: &quire_core::QuirePaths,
+        settings: &quire_core::Settings,
+        runner_override: Option<&str>,
+    ) -> Self {
+        let chosen = runner_override
+            .unwrap_or(settings.agent.runner.as_str())
+            .trim()
+            .to_ascii_lowercase();
+
+        if chosen == "agy" {
+            let mut r = AgyRunner::new()
+                .with_paths(paths.clone())
+                .with_settings(settings.clone());
+            if let Ok(cli_path) = std::env::var("QUIRE_AGY_PATH") {
+                r = r.with_cli_path(cli_path);
+            }
+            AnyRunner::Agy(r)
+        } else {
+            let mut r = ClaudeRunner::new()
+                .with_paths(paths.clone())
+                .with_settings(settings.clone());
+            if let Ok(cli_path) = std::env::var("QUIRE_CLAUDE_PATH") {
+                r = r.with_cli_path(cli_path);
+            }
+            AnyRunner::Claude(r)
+        }
+    }
+}
+
+impl AgentRunner for AnyRunner {
+    fn name(&self) -> &'static str {
+        match self {
+            AnyRunner::Claude(r) => r.name(),
+            AnyRunner::Agy(r) => r.name(),
+        }
+    }
+
+    async fn check(&self) -> Result<RunnerInfo, AgentError> {
+        match self {
+            AnyRunner::Claude(r) => r.check().await,
+            AnyRunner::Agy(r) => r.check().await,
+        }
+    }
+
+    async fn run(
+        &self,
+        req: RunRequest,
+        events: tokio::sync::mpsc::Sender<RunEvent>,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> Result<RunOutcome, AgentError> {
+        match self {
+            AnyRunner::Claude(r) => r.run(req, events, cancel).await,
+            AnyRunner::Agy(r) => r.run(req, events, cancel).await,
+        }
+    }
+}
 
 /// Errors that can occur during agent runner execution (SPEC 10.1).
 #[derive(Debug, thiserror::Error)]

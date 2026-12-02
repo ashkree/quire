@@ -58,10 +58,9 @@ pub fn TemplatesScreen() -> Element {
 
     // Fetch templates
     let pool_tmpls = pool.clone();
-    let refresh_val = (ctx.refresh_trigger)();
     let tmpls_resource = use_resource(move || {
         let pool = pool_tmpls.clone();
-        let _ = refresh_val;
+        let _ = (ctx.refresh_trigger)();
         async move { list_templates(&pool).await.unwrap_or_default() }
     });
 
@@ -71,17 +70,22 @@ pub fn TemplatesScreen() -> Element {
     let current_id = selected_template_id();
     let effective_id = current_id.or_else(|| templates.first().map(|t| t.id.clone()));
 
-    // When template selection changes, populate form fields
     let active_tmpl = templates
         .iter()
-        .find(|t| Some(&t.id) == effective_id.as_ref());
-    if let Some(tmpl) = active_tmpl {
-        if selected_template_id().is_none() {
-            selected_template_id.set(Some(tmpl.id.clone()));
-            page_target_input.set(tmpl.page_target);
-            source_input.set(tmpl.typst_source.clone());
+        .find(|t| Some(&t.id) == effective_id.as_ref())
+        .cloned();
+
+    // Populate initial form state in an effect rather than mutating signals during render
+    let first_tmpl = active_tmpl.clone();
+    use_effect(move || {
+        if selected_template_id.read().is_none() {
+            if let Some(tmpl) = &first_tmpl {
+                selected_template_id.set(Some(tmpl.id.clone()));
+                page_target_input.set(tmpl.page_target);
+                source_input.set(tmpl.typst_source.clone());
+            }
         }
-    }
+    });
 
     rsx! {
         div { class: "templates-screen",

@@ -14,12 +14,8 @@ pub fn extract_numbers(text: &str) -> Vec<String> {
     let mut i = 0;
 
     while i < n {
-        // Preceded by alphanumeric?
-        if i > 0 && chars[i - 1].is_alphanumeric() {
-            i += 1;
-            continue;
-        }
-        // Must start with digit
+        // VAL-5, D-024: every maximal digit run counts, including ones touching letters
+        // ("Q3", "50ms", "10TB"), so the agent cannot slip a number past the check.
         if !chars[i].is_ascii_digit() {
             i += 1;
             continue;
@@ -38,29 +34,30 @@ pub fn extract_numbers(text: &str) -> Vec<String> {
             }
         }
 
-        // Optional suffix: %, bn, k, m, x
-        let mut suffix_end = i;
-        if i < n && chars[i] == '%' {
-            suffix_end = i + 1;
+        // Optional suffix: %, bn, k, m, x. A letter suffix is taken only when it ends the
+        // word, so "50ms" yields "50" (matching a vault "50 ms") rather than "50m".
+        let suffix_len = if i < n && chars[i] == '%' {
+            1
         } else if i + 1 < n
             && (chars[i] == 'b' || chars[i] == 'B')
             && (chars[i + 1] == 'n' || chars[i + 1] == 'N')
         {
-            suffix_end = i + 2;
+            2
         } else if i < n && matches!(chars[i], 'k' | 'K' | 'm' | 'M' | 'x' | 'X') {
-            suffix_end = i + 1;
-        }
+            1
+        } else {
+            0
+        };
+        let suffix_end = i + suffix_len;
+        let at_word_end = suffix_end >= n || !chars[suffix_end].is_alphanumeric();
+        let end = if suffix_len > 0 && (chars[i] == '%' || at_word_end) {
+            suffix_end
+        } else {
+            i
+        };
 
-        // Check boundary after suffix_end
-        if suffix_end < n && (chars[suffix_end].is_alphanumeric() || chars[suffix_end] == '%') {
-            // Invalid boundary (e.g. 100km or 123abc)
-            i = suffix_end;
-            continue;
-        }
-
-        let number_str: String = chars[start..suffix_end].iter().collect();
-        results.push(number_str);
-        i = suffix_end;
+        results.push(chars[start..end].iter().collect());
+        i = end;
     }
 
     results
@@ -541,6 +538,37 @@ mod tests {
         assert!(warnings
             .iter()
             .any(|w| w.code == "UNSOURCED_NUMBER" && w.message.contains("999")));
+    }
+
+    #[test]
+    fn test_val_5_extract_numbers_touching_letters() {
+        assert_eq!(extract_numbers("Q3 results"), vec!["3"]);
+        assert_eq!(extract_numbers("p99 at 50ms"), vec!["99", "50"]);
+        assert_eq!(
+            extract_numbers("10TB and 2.5bn and 3x"),
+            vec!["10", "2.5bn", "3x"]
+        );
+        assert_eq!(
+            extract_numbers("40% off, 1,200 users, 5k"),
+            vec!["40%", "1,200", "5k"]
+        );
+        assert_eq!(extract_numbers("no numbers here"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn test_val_5_number_touching_letters_is_flagged_when_unsourced() {
+        let snapshot = sample_snapshot();
+        let mut selection = sample_selection();
+        selection.summary = "Cut p99 latency to 37ms in Q4.".to_string();
+
+        let warnings = validate(&selection, &snapshot).expect("warnings only");
+        for n in ["99", "37", "4"] {
+            assert!(
+                warnings.iter().any(|w| w.code == "UNSOURCED_NUMBER"
+                    && w.message.contains(&format!("Number '{n}'"))),
+                "expected UNSOURCED_NUMBER for {n}, got {warnings:?}"
+            );
+        }
     }
 
     #[test]

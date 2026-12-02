@@ -123,8 +123,6 @@ pub fn ApplicationsScreen() -> Element {
     let pool = use_context::<SqlitePool>();
     let ctx = use_context::<GuiContext>();
 
-    let refresh_count = (ctx.refresh_trigger)();
-
     // Modal state
     let mut show_create_modal = use_signal(|| false);
     let mut current_step = use_signal(|| IntakeStep::Entry);
@@ -144,14 +142,16 @@ pub fn ApplicationsScreen() -> Element {
     let pool_for_apps = pool.clone();
     let apps_resource = use_resource(move || {
         let pool = pool_for_apps.clone();
-        let _ = refresh_count;
+        let _ = (ctx.refresh_trigger)();
         async move { list_applications(&pool).await }
     });
 
-    let apps = apps_resource.read();
-    let apps_list: Vec<ApplicationSummary> = match &*apps {
-        Some(Ok(list)) => list.clone(),
-        _ => Vec::new(),
+    let apps_list: Vec<ApplicationSummary> = {
+        let apps = apps_resource.read();
+        match &*apps {
+            Some(Ok(list)) => list.clone(),
+            _ => Vec::new(),
+        }
     };
 
     rsx! {
@@ -364,48 +364,46 @@ pub fn ApplicationsScreen() -> Element {
                                 div { class: "form-group",
                                     div { class: "label-with-copy",
                                         label { "Source URL (optional)" }
-                                        if !form_url.read().trim().is_empty() {
-                                            button {
-                                                class: "btn btn-secondary btn-xs",
-                                                disabled: *is_fetching.read(),
-                                                onclick: {
-                                                    let url_str = form_url.read().clone();
-                                                    move |_| {
-                                                        is_fetching.set(true);
-                                                        error_msg.set(None);
-                                                        let url_str = url_str.clone();
-                                                        spawn(async move {
-                                                            let paths = QuirePaths::resolve().ok();
-                                                            let settings = paths
-                                                                .as_ref()
-                                                                .and_then(|p| Settings::load(p).ok())
-                                                                .unwrap_or_default();
-                                                            let options = FetchOptions {
-                                                                use_jina: settings.intake.use_jina,
-                                                                ..Default::default()
-                                                            };
-                                                            match quire_core::fetch_url_job_description(
-                                                                &url_str, &options,
-                                                            )
-                                                            .await
-                                                            {
-                                                                Ok(fetched) => {
-                                                                    form_jd.set(fetched.text);
-                                                                    form_fetched_at.set(Some(fetched.fetched_at));
-                                                                }
-                                                                Err(err) => {
-                                                                    error_msg.set(Some(format!(
-                                                                        "Failed to fetch URL: {}",
-                                                                        err
-                                                                    )));
-                                                                }
-                                                            }
-                                                            is_fetching.set(false);
-                                                        });
+                                        button {
+                                            class: "btn btn-secondary btn-xs",
+                                            disabled: form_url.read().trim().is_empty() || *is_fetching.read(),
+                                            onclick: move |_| {
+                                                let url_str = form_url.read().trim().to_string();
+                                                if url_str.is_empty() {
+                                                    return;
+                                                }
+                                                is_fetching.set(true);
+                                                error_msg.set(None);
+                                                spawn(async move {
+                                                    let paths = QuirePaths::resolve().ok();
+                                                    let settings = paths
+                                                        .as_ref()
+                                                        .and_then(|p| Settings::load(p).ok())
+                                                        .unwrap_or_default();
+                                                    let options = FetchOptions {
+                                                        use_jina: settings.intake.use_jina,
+                                                        ..Default::default()
+                                                    };
+                                                    match quire_core::fetch_url_job_description(
+                                                        &url_str, &options,
+                                                    )
+                                                    .await
+                                                    {
+                                                        Ok(fetched) => {
+                                                            form_jd.set(fetched.text);
+                                                            form_fetched_at.set(Some(fetched.fetched_at));
+                                                        }
+                                                        Err(err) => {
+                                                            error_msg.set(Some(format!(
+                                                                "Failed to fetch URL: {}",
+                                                                err
+                                                            )));
+                                                        }
                                                     }
-                                                },
-                                                if *is_fetching.read() { "Fetching..." } else { "Fetch JD from URL" }
-                                            }
+                                                    is_fetching.set(false);
+                                                });
+                                            },
+                                            if *is_fetching.read() { "Fetching..." } else { "Fetch JD from URL" }
                                         }
                                     }
                                     input {
@@ -418,7 +416,10 @@ pub fn ApplicationsScreen() -> Element {
                                 }
 
                                 div { class: "form-group",
-                                    label { "Job Description Text *" }
+                                    div { class: "label-with-copy",
+                                        label { "Job Description Text *" }
+                                        span { class: "char-count-badge", "{form_jd.read().chars().count()} / {MAX_JD_CHARS} chars" }
+                                    }
                                     textarea {
                                         class: "textarea-field",
                                         rows: "8",

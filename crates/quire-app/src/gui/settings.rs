@@ -46,6 +46,7 @@ pub fn SettingsScreen() -> Element {
     let initial_settings = use_hook(|| Settings::load(&paths).unwrap_or_default());
 
     // Agent settings signals
+    let mut runner_choice = use_signal(|| initial_settings.agent.runner.clone());
     let mut claude_path = use_signal(|| {
         initial_settings
             .agent
@@ -53,6 +54,7 @@ pub fn SettingsScreen() -> Element {
             .clone()
             .unwrap_or_default()
     });
+    let mut agy_path = use_signal(|| initial_settings.agent.agy_path.clone().unwrap_or_default());
     let mut model = use_signal(|| initial_settings.agent.model.clone().unwrap_or_default());
     let mut timeout_secs = use_signal(|| initial_settings.agent.timeout_secs.to_string());
     let mut max_budget_usd = use_signal(|| format!("{:.2}", initial_settings.agent.max_budget_usd));
@@ -84,34 +86,64 @@ pub fn SettingsScreen() -> Element {
                 }
 
                 div { class: "settings-section",
-                    h4 { class: "subsection-title", "Agent Runner Settings (SPEC 10, 14)" }
+                    h4 { class: "subsection-title", "Agent Runner Settings (SPEC 10, 14, D-028)" }
 
                     div { class: "form-group",
-                        label { class: "form-label", "Claude CLI Path (agent.claude_path):" }
-                        input {
+                        label { class: "form-label", "Default Agent Driver (agent.runner):" }
+                        select {
                             class: "form-input",
-                            r#type: "text",
-                            placeholder: "Auto-detect in PATH (e.g. /usr/local/bin/claude)",
-                            value: "{claude_path()}",
-                            oninput: move |evt: Event<FormData>| {
-                                claude_path.set(evt.value());
+                            value: "{runner_choice()}",
+                            onchange: move |evt: Event<FormData>| {
+                                runner_choice.set(evt.value());
                             },
+                            option { value: "claude", "Claude Code CLI (claude)" }
+                            option { value: "agy", "Antigravity CLI (agy)" }
                         }
-                        span { class: "form-hint", "Leave blank to auto-detect the `claude` binary on your system PATH." }
+                        span { class: "form-hint", "Choose the default AI CLI driver used for CV tailoring and profile auto-fill." }
+                    }
+
+                    div { class: "form-row",
+                        div { class: "form-group",
+                            label { class: "form-label", "Claude CLI Path (agent.claude_path):" }
+                            input {
+                                class: "form-input",
+                                r#type: "text",
+                                placeholder: "Auto-detect in PATH (e.g. /usr/local/bin/claude)",
+                                value: "{claude_path()}",
+                                oninput: move |evt: Event<FormData>| {
+                                    claude_path.set(evt.value());
+                                },
+                            }
+                            span { class: "form-hint", "Leave blank to auto-detect `claude` on your system PATH." }
+                        }
+
+                        div { class: "form-group",
+                            label { class: "form-label", "Antigravity CLI Path (agent.agy_path):" }
+                            input {
+                                class: "form-input",
+                                r#type: "text",
+                                placeholder: "Auto-detect in PATH (e.g. ~/.local/bin/agy)",
+                                value: "{agy_path()}",
+                                oninput: move |evt: Event<FormData>| {
+                                    agy_path.set(evt.value());
+                                },
+                            }
+                            span { class: "form-hint", "Leave blank to auto-detect `agy` on your system PATH." }
+                        }
                     }
 
                     div { class: "form-group",
-                        label { class: "form-label", "Claude Model (agent.model):" }
+                        label { class: "form-label", "Agent Model Override (agent.model):" }
                         input {
                             class: "form-input",
                             r#type: "text",
-                            placeholder: "Default model (e.g. claude-3-5-sonnet-20241022)",
+                            placeholder: "Default model (e.g. claude-sonnet-4-5)",
                             value: "{model()}",
                             oninput: move |evt: Event<FormData>| {
                                 model.set(evt.value());
                             },
                         }
-                        span { class: "form-hint", "Passed as `--model` to the Claude CLI when specified." }
+                        span { class: "form-hint", "Passed as `--model` to the active agent CLI when specified." }
                     }
 
                     div { class: "form-row",
@@ -243,10 +275,20 @@ pub fn SettingsScreen() -> Element {
                                     Ok((timeout, budget)) => {
                                         let mut current = raw_settings();
                                         current.agent = AgentSettings {
+                                            runner: if runner_choice().trim() == "agy" {
+                                                "agy".to_string()
+                                            } else {
+                                                "claude".to_string()
+                                            },
                                             claude_path: if claude_path().trim().is_empty() {
                                                 None
                                             } else {
                                                 Some(claude_path().trim().to_string())
+                                            },
+                                            agy_path: if agy_path().trim().is_empty() {
+                                                None
+                                            } else {
+                                                Some(agy_path().trim().to_string())
                                             },
                                             model: if model().trim().is_empty() {
                                                 None
@@ -300,7 +342,9 @@ pub fn SettingsScreen() -> Element {
                             let paths = paths.clone();
                             move |_| {
                                 let loaded = Settings::load(&paths).unwrap_or_default();
+                                runner_choice.set(loaded.agent.runner.clone());
                                 claude_path.set(loaded.agent.claude_path.clone().unwrap_or_default());
+                                agy_path.set(loaded.agent.agy_path.clone().unwrap_or_default());
                                 model.set(loaded.agent.model.clone().unwrap_or_default());
                                 timeout_secs.set(loaded.agent.timeout_secs.to_string());
                                 max_budget_usd.set(format!("{:.2}", loaded.agent.max_budget_usd));

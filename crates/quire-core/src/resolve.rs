@@ -108,6 +108,7 @@ pub fn format_entry_dates(
         }
         (Some(start), None) => {
             let start_lbl = format_month_label(start)?;
+            // D-023: a certification is an award date, not a span.
             if kind == EntryKind::Certification {
                 Some(start_lbl)
             } else {

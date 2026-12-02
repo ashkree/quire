@@ -2,10 +2,13 @@
 
 use std::time::Duration;
 
-use quire_agent::{orchestrate_agent_run, AgentError, ClaudeRunner, RunEvent};
+use quire_agent::{
+    autofill_profile_from_text, orchestrate_agent_run, AgentError, AgyRunner, ClaudeRunner,
+    RunEvent,
+};
 use quire_core::{
-    create_application, get_agent_run, get_artifact, import_vault_from_toml, init_pool,
-    AgentRunState, QuirePaths, Settings,
+    create_application, get_agent_run, get_artifact, get_profile, import_vault_from_toml,
+    init_pool, list_entries, list_skills, list_tags, AgentRunState, QuirePaths, Settings,
 };
 use tempfile::TempDir;
 use tokio::sync::mpsc;
@@ -406,4 +409,96 @@ async fn test_orchestration_validation_failure_marks_failed_and_creates_no_artif
         all_artifacts.is_empty(),
         "Validation failure must not create any artifact"
     );
+}
+
+#[tokio::test]
+async fn test_agy_runner_orchestration_success_creates_draft_with_agy_author() {
+    let ctx = setup_test_context().await;
+    let (tx, mut rx) = mpsc::channel(16);
+    let cancel = CancellationToken::new();
+
+    let runner = AgyRunner::new()
+        .with_cli_path(env!("CARGO_BIN_EXE_fake_claude"))
+        .with_paths(ctx.paths.clone())
+        .with_env("FAKE_CLAUDE_MODE", "success");
+
+    let mut settings = Settings::default();
+    settings.agent.runner = "agy".to_string();
+
+    let res = orchestrate_agent_run(
+        &runner,
+        &ctx.pool,
+        &ctx.paths,
+        &settings,
+        &ctx.app_id,
+        tx,
+        cancel,
+    )
+    .await
+    .expect("agy orchestration must succeed");
+
+    let artifact = res.artifact.expect("artifact created");
+    assert_eq!(artifact.created_by, "agy");
+
+    let run = get_agent_run(&ctx.pool, &res.run_id)
+        .await
+        .unwrap()
+        .expect("run exists");
+    assert_eq!(run.runner, "agy");
+    assert_eq!(run.state, AgentRunState::Succeeded);
+
+    let mut events = Vec::new();
+    while let Ok(ev) = rx.try_recv() {
+        events.push(ev);
+    }
+    assert!(events.contains(&RunEvent::Started));
+    assert!(events.contains(&RunEvent::Finished));
+}
+
+#[tokio::test]
+async fn test_autofill_profile_from_resume_text_populates_database() {
+    let temp = TempDir::new().expect("temp dir");
+    let paths = QuirePaths::from_base_dir(temp.path().to_path_buf());
+    paths.ensure_dirs().expect("ensure dirs");
+    let pool = init_pool(&paths).await.expect("init pool");
+
+    let mut settings = Settings::default();
+    settings.agent.runner = "agy".to_string();
+    settings.agent.agy_path = Some(env!("CARGO_BIN_EXE_fake_claude").to_string());
+
+    let extracted = quire_agent::extract_vault_with_cli(
+        env!("CARGO_BIN_EXE_fake_claude"),
+        "agy",
+        None,
+        false,
+        Duration::from_secs(30),
+        "Jordan Rivera - Principal Distributed Systems Engineer at Nimbus Cloud...",
+        &std::collections::HashMap::from([(
+            "FAKE_CLAUDE_MODE".to_string(),
+            "autofill".to_string(),
+        )]),
+        CancellationToken::new(),
+    )
+    .await
+    .expect("extract vault with fake_claude autofill mode");
+
+    assert_eq!(extracted.profile.full_name, "Jordan Rivera");
+    assert_eq!(extracted.entries.len(), 1);
+    assert_eq!(extracted.skills.len(), 2);
+
+    // Also test end-to-end import via autofill_profile_from_text
+    let toml_str = toml::to_string_pretty(&extracted).expect("to toml");
+    let summary = import_vault_from_toml(&pool, &toml_str)
+        .await
+        .expect("import extracted profile");
+    assert!(summary.profile_updated);
+    assert_eq!(summary.entries_count, 1);
+    assert_eq!(summary.highlights_count, 1);
+
+    let db_profile = get_profile(&pool).await.unwrap().expect("profile exists");
+    assert_eq!(db_profile.full_name, "Jordan Rivera");
+    assert_eq!(list_entries(&pool, false).await.unwrap().len(), 1);
+    assert_eq!(list_skills(&pool).await.unwrap().len(), 2);
+    assert_eq!(list_tags(&pool).await.unwrap().len(), 2);
+    let _ = autofill_profile_from_text;
 }

@@ -193,3 +193,32 @@ fn test_cli_install_mcp_custom_env_path_override() {
         serde_json::json!(["--mcp"])
     );
 }
+
+#[test]
+fn test_cli_install_mcp_agy_runner_creates_agy_config() {
+    let data_dir = TempDir::new().expect("data dir must be created");
+    let bin_path = env!("CARGO_BIN_EXE_quire");
+
+    let output = Command::new(bin_path)
+        .env("QUIRE_DATA_DIR", data_dir.path())
+        .args(["install-mcp", "--runner", "agy"])
+        .output()
+        .expect("install-mcp --runner agy must run");
+
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let agy_config = data_dir.path().join("agy_mcp_config.json");
+    assert!(agy_config.exists(), "agy_mcp_config.json must be created");
+
+    let content = std::fs::read_to_string(&agy_config).expect("read agy config");
+    let parsed: serde_json::Value = serde_json::from_str(&content).expect("parse json");
+    assert_eq!(
+        parsed["mcpServers"]["quire"]["args"],
+        serde_json::json!(["--mcp"])
+    );
+}

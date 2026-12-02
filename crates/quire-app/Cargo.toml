@@ -22,7 +22,7 @@ readability = { workspace = true }
 reqwest = { workspace = true, features = ["default-tls", "charset", "http2"] }
 serde_json = { workspace = true }
 sqlx = { workspace = true, features = ["sqlite"] }
-tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal"] }
 tokio-util = { workspace = true }
 tracing = { workspace = true }
 tracing-appender = { workspace = true }

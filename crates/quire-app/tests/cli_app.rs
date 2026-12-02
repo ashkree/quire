@@ -230,8 +230,8 @@ fn test_cli_app_add_neither_jd_file_nor_url_fails_code_1() {
     assert!(stderr.contains("either --jd-file <path> or --url <url> must be provided"));
 }
 
-#[tokio::test]
-async fn test_cli_app_add_url_fetches_and_records_fetched_at() {
+/// Serve one HTML job page on a loopback port; returns its URL and the server thread.
+fn serve_job_page_once() -> (String, std::thread::JoinHandle<()>) {
     use std::io::{Read, Write};
     use std::net::TcpListener;
 
@@ -263,9 +263,15 @@ async fn test_cli_app_add_url_fetches_and_records_fetched_at() {
             let _ = stream.flush();
         }
     });
+    (url, server_thread)
+}
 
-    let data_dir = TempDir::new().expect("data dir must be created");
-    let add_output = Command::new(env!("CARGO_BIN_EXE_quire"))
+/// Run `quire app add --url` with `answer` typed at the INTAKE-3 confirmation prompt.
+fn run_app_add_url(data_dir: &TempDir, url: &str, answer: &str) -> std::process::Output {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_quire"))
         .env("QUIRE_DATA_DIR", data_dir.path())
         .args([
             "app",
@@ -275,10 +281,58 @@ async fn test_cli_app_add_url_fetches_and_records_fetched_at() {
             "--role",
             "Rust Lead",
             "--url",
-            &url,
+            url,
         ])
-        .output()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .expect("must run");
+    child
+        .stdin
+        .take()
+        .expect("stdin piped")
+        .write_all(answer.as_bytes())
+        .expect("write answer");
+    child.wait_with_output().expect("must finish")
+}
+
+// INTAKE-3 failing side: declining (or closed stdin) saves nothing and exits 1.
+#[test]
+fn test_cli_app_add_url_declined_saves_nothing() {
+    for answer in ["n\n", ""] {
+        let (url, server_thread) = serve_job_page_once();
+        let data_dir = TempDir::new().expect("data dir must be created");
+        let output = run_app_add_url(&data_dir, &url, answer);
+        server_thread.join().expect("server thread must finish");
+
+        assert_eq!(output.status.code(), Some(1), "answer {answer:?}");
+        assert!(String::from_utf8_lossy(&output.stdout).trim().is_empty());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("Rust Lead Engineer"),
+            "preview shown: {stderr}"
+        );
+        assert!(stderr.contains("Not saved"));
+
+        let list = Command::new(env!("CARGO_BIN_EXE_quire"))
+            .env("QUIRE_DATA_DIR", data_dir.path())
+            .args(["app", "list", "--json"])
+            .output()
+            .expect("app list must run");
+        let apps: serde_json::Value = serde_json::from_slice(&list.stdout).expect("json");
+        assert_eq!(apps, serde_json::json!([]));
+    }
+}
+
+#[tokio::test]
+async fn test_cli_app_add_url_fetches_and_records_fetched_at() {
+    let (url, server_thread) = serve_job_page_once();
+
+    let data_dir = TempDir::new().expect("data dir must be created");
+    // INTAKE-3: the fetched text is shown and saved only after the user answers yes.
+    let add_output = run_app_add_url(&data_dir, &url, "y\n");
+    assert!(String::from_utf8_lossy(&add_output.stderr).contains("Save this job description?"));
 
     server_thread.join().expect("server thread must finish");
 

@@ -207,9 +207,6 @@ pub async fn load_artifact_for_review(
 pub fn DraftReviewScreen() -> Element {
     let pool = use_context::<SqlitePool>();
     let ctx = use_context::<GuiContext>();
-    let selected_art_id = (ctx.selected_artifact_id)();
-    let selected_app_id = (ctx.selected_app_id)();
-    let refresh_count = (ctx.refresh_trigger)();
 
     let mut show_confirm_modal = use_signal(|| false);
     let mut finalise_in_progress = use_signal(|| false);
@@ -220,9 +217,9 @@ pub fn DraftReviewScreen() -> Element {
     let pool_for_resource = pool.clone();
     let artifact_resource = use_resource(move || {
         let pool = pool_for_resource.clone();
-        let art_id = selected_art_id.clone();
-        let app_id = selected_app_id.clone();
-        let _ = refresh_count;
+        let art_id = (ctx.selected_artifact_id)();
+        let app_id = (ctx.selected_app_id)();
+        let _ = (ctx.refresh_trigger)();
         async move { load_artifact_for_review(&pool, art_id, app_id).await }
     });
 
@@ -384,7 +381,12 @@ pub fn DraftReviewScreen() -> Element {
                                                     onclick: {
                                                         let subj = email_subj.clone();
                                                         move |_| {
-                                                            copy_notification.set(Some(format!("Copied subject: \"{}\"", subj)));
+                                                            if let Ok(json_text) = serde_json::to_string(&subj) {
+                                                                let _ = dioxus::document::eval(&format!(
+                                                                    "navigator.clipboard.writeText({json_text});"
+                                                                ));
+                                                            }
+                                                            copy_notification.set(Some(format!("Copied subject to clipboard: \"{}\"", subj)));
                                                         }
                                                     },
                                                     "Copy Subject"
@@ -406,7 +408,12 @@ pub fn DraftReviewScreen() -> Element {
                                                     onclick: {
                                                         let body = email_body.clone();
                                                         move |_| {
-                                                            copy_notification.set(Some(format!("Copied body ({} characters)", body.len())));
+                                                            if let Ok(json_text) = serde_json::to_string(&body) {
+                                                                let _ = dioxus::document::eval(&format!(
+                                                                    "navigator.clipboard.writeText({json_text});"
+                                                                ));
+                                                            }
+                                                            copy_notification.set(Some(format!("Copied email body to clipboard ({} characters)", body.len())));
                                                         }
                                                     },
                                                     "Copy Body"

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use typst::diag::SourceDiagnostic;
 use typst::foundations::{Datetime, Dict, IntoValue, Smart};
 use typst::layout::{Frame, FrameItem};
-use typst::syntax::{ast, DiagSpanKind, Source, SpanKind, SyntaxKind, SyntaxNode};
+use typst::syntax::{DiagSpanKind, Source, SpanKind, SyntaxKind, SyntaxNode};
 use typst_as_lib::{TypstAsLibError, TypstEngine, TypstTemplateEngineBuilder};
 use typst_layout::PagedDocument;
 use typst_pdf::{PdfOptions, Timestamp};
@@ -224,21 +224,21 @@ fn check_syntax_node_for_forbidden(
                 column,
             });
         }
-        SyntaxKind::FuncCall => {
-            if let Some(call) = node.cast::<ast::FuncCall>() {
-                if let ast::Expr::Ident(ident) = call.callee() {
-                    let name = ident.as_str();
-                    if name == "eval" || name == "read" {
-                        let (line, column) = node_line_column(node, source);
-                        diagnostics.push(RenderDiagnostic {
-                            message: format!(
-                                "forbidden function call '{name}' in template (RENDER-3)"
-                            ),
-                            line,
-                            column,
-                        });
-                    }
-                }
+        // RENDER-3: flag every reference to `eval` or `read`, not only direct calls, so
+        // aliases (`#let e = eval`), field access (`std.eval`) and passing the function
+        // as a value are rejected too. Shadowing these names is rejected as well; that is
+        // the conservative side of the rule.
+        SyntaxKind::Ident | SyntaxKind::MathIdent => {
+            let name = node.leaf_text().as_str();
+            if name == "eval" || name == "read" {
+                let (line, column) = node_line_column(node, source);
+                diagnostics.push(RenderDiagnostic {
+                    message: format!(
+                        "forbidden function call '{name}' in template (RENDER-3): remove every use or alias of '{name}'; templates read data only from sys.inputs.cv_json"
+                    ),
+                    line,
+                    column,
+                });
             }
         }
         _ => {}
@@ -460,6 +460,23 @@ mod tests {
             .diagnostics
             .iter()
             .any(|d| d.message.contains("forbidden keyword 'import'")));
+
+        // 3b. Aliases, field access and value passing must not bypass the check.
+        for src in [
+            "#let e = eval\n#e(\"1 + 1\")\n",
+            "#let r = read\n",
+            "#std.eval(\"1\")\n",
+            "#let apply(f) = f(\"x\")\n#apply(read)\n",
+            "$ eval $\n",
+        ] {
+            let err = validate_template(src).expect_err(src);
+            assert!(
+                err.diagnostics
+                    .iter()
+                    .any(|d| d.message.contains("forbidden function call")),
+                "expected RENDER-3 rejection for {src:?}, got {err:?}"
+            );
+        }
 
         // 3. Forbidden eval
         let err_eval = validate_template("#let code = \"1 + 1\"; #eval(code)\n").unwrap_err();

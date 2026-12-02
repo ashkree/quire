@@ -1,9 +1,10 @@
 //! Vault editor screen (SPEC 12, GUI-1, DB-6, DB-7, DB-8, DB-9).
 
 use dioxus::prelude::*;
+use quire_agent::autofill_profile_from_text;
 use quire_core::models::{
     normalize_slug, validate_month, validate_month_range, EntryKind, Highlight, NewEntry,
-    NewHighlight, NewProfileLink, Profile, ProfileInput, Skill, Tag,
+    NewHighlight, NewProfileLink, ProfileInput, Skill, Tag,
 };
 use quire_core::repo::{
     add_profile_link, add_skill, create_entry, create_highlight, create_tag, delete_profile_link,
@@ -11,17 +12,20 @@ use quire_core::repo::{
     list_tags, soft_delete_entry, soft_delete_highlight, update_highlight, update_profile,
 };
 use quire_core::sqlx::SqlitePool;
-use quire_core::CoreError;
+use quire_core::{export_vault_to_toml, import_vault_from_toml, CoreError, QuirePaths, Settings};
+use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 
 use crate::gui::GuiContext;
 
-/// Vault sub-tabs for organizing the editor.
+/// Profile sub-tabs for organizing the editor (D-029, D-030).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VaultSection {
     Profile,
     Entries,
     Skills,
     Tags,
+    AutoFill,
 }
 
 /// Validate profile form inputs.
@@ -148,16 +152,23 @@ pub fn VaultScreen() -> Element {
         div { class: "vault-screen-view",
             // Sub-navigation bar
             div { class: "vault-subnav-bar",
-                for sec in [VaultSection::Profile, VaultSection::Entries, VaultSection::Skills, VaultSection::Tags] {
+                for sec in [
+                    VaultSection::Profile,
+                    VaultSection::Entries,
+                    VaultSection::Skills,
+                    VaultSection::Tags,
+                    VaultSection::AutoFill,
+                ] {
                     button {
                         key: "{sec:?}",
                         class: if section() == sec { "subnav-btn active" } else { "subnav-btn" },
                         onclick: move |_| section.set(sec),
                         match sec {
-                            VaultSection::Profile => "Profile & Links",
+                            VaultSection::Profile => "Basic Info & Links",
                             VaultSection::Entries => "Entries & Highlights",
                             VaultSection::Skills => "Skills",
                             VaultSection::Tags => "Tags",
+                            VaultSection::AutoFill => "Auto-Fill & Import / Export",
                         }
                     }
                 }
@@ -173,25 +184,28 @@ pub fn VaultScreen() -> Element {
 
             // Section Render
             match section() {
-                VaultSection::Profile => rsx! { ProfileEditor { banner_msg: banner_msg } },
+                VaultSection::Profile => rsx! { ProfileEditor { banner_msg: banner_msg, section: section } },
                 VaultSection::Entries => rsx! { EntriesEditor { banner_msg: banner_msg } },
                 VaultSection::Skills => rsx! { SkillsEditor { banner_msg: banner_msg } },
                 VaultSection::Tags => rsx! { TagsEditor { banner_msg: banner_msg } },
+                VaultSection::AutoFill => rsx! { AutoFillEditor { banner_msg: banner_msg, section: section } },
             }
         }
     }
 }
 
 #[component]
-fn ProfileEditor(mut banner_msg: Signal<Option<(bool, String)>>) -> Element {
+fn ProfileEditor(
+    mut banner_msg: Signal<Option<(bool, String)>>,
+    mut section: Signal<VaultSection>,
+) -> Element {
     let pool = use_context::<SqlitePool>();
     let mut ctx = use_context::<GuiContext>();
-    let refresh_count = (ctx.refresh_trigger)();
 
     let pool_p = pool.clone();
     let profile_res = use_resource(move || {
         let pool = pool_p.clone();
-        let _ = refresh_count;
+        let _ = (ctx.refresh_trigger)();
         async move {
             let p = get_profile(&pool).await?;
             let links = list_profile_links(&pool).await?;
@@ -199,27 +213,36 @@ fn ProfileEditor(mut banner_msg: Signal<Option<(bool, String)>>) -> Element {
         }
     });
 
-    let data_opt = profile_res.read();
-    let (profile, links) = match &*data_opt {
-        Some(Ok((p, l))) => (p.clone(), l.clone()),
-        _ => (None, Vec::new()),
+    let (profile, links) = {
+        let data_opt = profile_res.read();
+        match &*data_opt {
+            Some(Ok((p, l))) => (p.clone(), l.clone()),
+            _ => (None, Vec::new()),
+        }
     };
 
-    let p = profile.unwrap_or_else(|| Profile {
-        id: 1,
-        full_name: String::new(),
-        email: String::new(),
-        phone: None,
-        location: None,
-        headline: None,
-        updated_at: String::new(),
-    });
+    let mut name_sig = use_signal(String::new);
+    let mut email_sig = use_signal(String::new);
+    let mut phone_sig = use_signal(String::new);
+    let mut loc_sig = use_signal(String::new);
+    let mut headline_sig = use_signal(String::new);
+    let mut loaded_updated_at = use_signal(|| None::<String>);
 
-    let mut name_sig = use_signal(|| p.full_name.clone());
-    let mut email_sig = use_signal(|| p.email.clone());
-    let mut phone_sig = use_signal(|| p.phone.clone().unwrap_or_default());
-    let mut loc_sig = use_signal(|| p.location.clone().unwrap_or_default());
-    let mut headline_sig = use_signal(|| p.headline.clone().unwrap_or_default());
+    // Sync form signals when the database profile finishes loading or updates externally
+    let fetched_profile = profile.clone();
+    use_effect(move || {
+        if let Some(p) = &fetched_profile {
+            let should_sync = loaded_updated_at.read().as_deref() != Some(p.updated_at.as_str());
+            if should_sync {
+                name_sig.set(p.full_name.clone());
+                email_sig.set(p.email.clone());
+                phone_sig.set(p.phone.clone().unwrap_or_default());
+                loc_sig.set(p.location.clone().unwrap_or_default());
+                headline_sig.set(p.headline.clone().unwrap_or_default());
+                loaded_updated_at.set(Some(p.updated_at.clone()));
+            }
+        }
+    });
 
     // Link form signals
     let mut new_link_label = use_signal(String::new);
@@ -228,7 +251,14 @@ fn ProfileEditor(mut banner_msg: Signal<Option<(bool, String)>>) -> Element {
     rsx! {
         div { class: "profile-editor-layout",
             div { class: "card",
-                h3 { class: "card-title", "Career Profile" }
+                div { class: "card-header-flex",
+                    h3 { class: "card-title", "Career Profile" }
+                    button {
+                        class: "btn btn-secondary btn-sm",
+                        onclick: move |_| section.set(VaultSection::AutoFill),
+                        "Auto-Fill from Resume / TOML ->"
+                    }
+                }
                 div { class: "form-row-2col",
                     div { class: "form-group",
                         label { "Full Name *" }
@@ -415,12 +445,11 @@ fn ProfileEditor(mut banner_msg: Signal<Option<(bool, String)>>) -> Element {
 fn EntriesEditor(mut banner_msg: Signal<Option<(bool, String)>>) -> Element {
     let pool = use_context::<SqlitePool>();
     let mut ctx = use_context::<GuiContext>();
-    let refresh_count = (ctx.refresh_trigger)();
 
     let pool_e = pool.clone();
     let entries_res = use_resource(move || {
         let pool = pool_e.clone();
-        let _ = refresh_count;
+        let _ = (ctx.refresh_trigger)();
         async move {
             let entries = list_entries(&pool, false).await?;
             let highlights = list_all_highlights(&pool, false).await?;
@@ -429,10 +458,12 @@ fn EntriesEditor(mut banner_msg: Signal<Option<(bool, String)>>) -> Element {
         }
     });
 
-    let data_opt = entries_res.read();
-    let (entries, highlights, _tags) = match &*data_opt {
-        Some(Ok((e, h, t))) => (e.clone(), h.clone(), t.clone()),
-        _ => (Vec::new(), Vec::new(), Vec::new()),
+    let (entries, highlights, _tags) = {
+        let data_opt = entries_res.read();
+        match &*data_opt {
+            Some(Ok((e, h, t))) => (e.clone(), h.clone(), t.clone()),
+            _ => (Vec::new(), Vec::new(), Vec::new()),
+        }
     };
 
     let mut show_add_entry = use_signal(|| false);
@@ -444,9 +475,8 @@ fn EntriesEditor(mut banner_msg: Signal<Option<(bool, String)>>) -> Element {
     let mut end_sig = use_signal(String::new);
     let mut desc_sig = use_signal(String::new);
 
-    // Highlight form
-    let mut selected_entry_id = use_signal(|| None::<String>);
-    let mut new_hl_body = use_signal(String::new);
+    // Per-entry highlight draft map (entry_id -> draft text)
+    let mut draft_highlights = use_signal(std::collections::HashMap::<String, String>::new);
 
     rsx! {
         div { class: "entries-editor-view",
@@ -779,13 +809,12 @@ fn EntriesEditor(mut banner_msg: Signal<Option<(bool, String)>>) -> Element {
                                             input {
                                                 r#type: "text",
                                                 class: "input-field hl-input",
-                                                placeholder: "New highlight bullet text...",
-                                                value: if selected_entry_id() == Some(entry_id.clone()) { new_hl_body.read().clone() } else { String::new() },
+                                                placeholder: "New highlight bullet text (stored verbatim)...",
+                                                value: "{draft_highlights.read().get(&entry_id).cloned().unwrap_or_default()}",
                                                 oninput: {
                                                     let eid = entry_id.clone();
                                                     move |e| {
-                                                        selected_entry_id.set(Some(eid.clone()));
-                                                        new_hl_body.set(e.value());
+                                                        draft_highlights.write().insert(eid.clone(), e.value());
                                                     }
                                                 },
                                             }
@@ -796,7 +825,11 @@ fn EntriesEditor(mut banner_msg: Signal<Option<(bool, String)>>) -> Element {
                                                     let eid = entry_id.clone();
                                                     let next_order = entry_hls.len() as i64;
                                                     move |_| {
-                                                        let body = new_hl_body.read().clone();
+                                                        let body = draft_highlights
+                                                            .read()
+                                                            .get(&eid)
+                                                            .cloned()
+                                                            .unwrap_or_default();
                                                         if let Err(e) = validate_highlight_form(&body) {
                                                             banner_msg.set(Some((true, e.to_string())));
                                                             return;
@@ -811,10 +844,11 @@ fn EntriesEditor(mut banner_msg: Signal<Option<(bool, String)>>) -> Element {
                                                         };
 
                                                         let pool = pool.clone();
+                                                        let eid_clear = eid.clone();
                                                         spawn(async move {
                                                             match create_highlight(&pool, &new_h).await {
                                                                 Ok(_) => {
-                                                                    new_hl_body.set(String::new());
+                                                                    draft_highlights.write().remove(&eid_clear);
                                                                     ctx.refresh_trigger += 1;
                                                                 }
                                                                 Err(err) => {
@@ -842,19 +876,20 @@ fn EntriesEditor(mut banner_msg: Signal<Option<(bool, String)>>) -> Element {
 fn SkillsEditor(mut banner_msg: Signal<Option<(bool, String)>>) -> Element {
     let pool = use_context::<SqlitePool>();
     let mut ctx = use_context::<GuiContext>();
-    let refresh_count = (ctx.refresh_trigger)();
 
     let pool_s = pool.clone();
     let skills_res = use_resource(move || {
         let pool = pool_s.clone();
-        let _ = refresh_count;
+        let _ = (ctx.refresh_trigger)();
         async move { list_skills(&pool).await }
     });
 
-    let skills_data = skills_res.read();
-    let skills_list: Vec<Skill> = match &*skills_data {
-        Some(Ok(l)) => l.clone(),
-        _ => Vec::new(),
+    let skills_list: Vec<Skill> = {
+        let skills_data = skills_res.read();
+        match &*skills_data {
+            Some(Ok(l)) => l.clone(),
+            _ => Vec::new(),
+        }
     };
 
     let mut skill_name = use_signal(String::new);
@@ -865,19 +900,25 @@ fn SkillsEditor(mut banner_msg: Signal<Option<(bool, String)>>) -> Element {
             div { class: "card",
                 h3 { class: "card-title", "Skills ({skills_list.len()})" }
                 div { class: "form-row-2col",
-                    input {
-                        r#type: "text",
-                        class: "input-field",
-                        placeholder: "Skill Name * (e.g. Rust, PyTorch)",
-                        value: "{skill_name.read()}",
-                        oninput: move |e| skill_name.set(e.value()),
+                    div { class: "form-group",
+                        label { "Skill Name *" }
+                        input {
+                            r#type: "text",
+                            class: "input-field",
+                            placeholder: "e.g. Rust, Distributed Systems",
+                            value: "{skill_name.read()}",
+                            oninput: move |e| skill_name.set(e.value()),
+                        }
                     }
-                    input {
-                        r#type: "text",
-                        class: "input-field",
-                        placeholder: "Category (e.g. Languages, Tools)",
-                        value: "{skill_cat.read()}",
-                        oninput: move |e| skill_cat.set(e.value()),
+                    div { class: "form-group",
+                        label { "Category (optional)" }
+                        input {
+                            r#type: "text",
+                            class: "input-field",
+                            placeholder: "e.g. Languages, Infrastructure",
+                            value: "{skill_cat.read()}",
+                            oninput: move |e| skill_cat.set(e.value()),
+                        }
                     }
                 }
                 button {
@@ -951,19 +992,20 @@ fn SkillsEditor(mut banner_msg: Signal<Option<(bool, String)>>) -> Element {
 fn TagsEditor(mut banner_msg: Signal<Option<(bool, String)>>) -> Element {
     let pool = use_context::<SqlitePool>();
     let mut ctx = use_context::<GuiContext>();
-    let refresh_count = (ctx.refresh_trigger)();
 
     let pool_t = pool.clone();
     let tags_res = use_resource(move || {
         let pool = pool_t.clone();
-        let _ = refresh_count;
+        let _ = (ctx.refresh_trigger)();
         async move { list_tags(&pool).await }
     });
 
-    let data_opt = tags_res.read();
-    let tags_list: Vec<Tag> = match &*data_opt {
-        Some(Ok(t)) => t.clone(),
-        _ => Vec::new(),
+    let tags_list: Vec<Tag> = {
+        let data_opt = tags_res.read();
+        match &*data_opt {
+            Some(Ok(t)) => t.clone(),
+            _ => Vec::new(),
+        }
     };
 
     let mut tag_label = use_signal(String::new);
@@ -1034,6 +1076,298 @@ fn TagsEditor(mut banner_msg: Signal<Option<(bool, String)>>) -> Element {
                         div { key: "{tag.id}", class: "tag-chip",
                             span { class: "tag-label", "{tag.label}" }
                             span { class: "tag-slug font-mono font-xs text-muted", "({tag.slug})" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn AutoFillEditor(
+    mut banner_msg: Signal<Option<(bool, String)>>,
+    mut section: Signal<VaultSection>,
+) -> Element {
+    let pool = use_context::<SqlitePool>();
+    let paths = use_context::<QuirePaths>();
+    let mut ctx = use_context::<GuiContext>();
+
+    let initial_runner = use_hook(|| {
+        Settings::load(&paths)
+            .map(|s| s.agent.runner)
+            .unwrap_or_else(|_| "claude".to_string())
+    });
+
+    let mut selected_runner = use_signal(|| initial_runner);
+    let mut resume_text = use_signal(String::new);
+    let mut resume_file_path = use_signal(String::new);
+    let mut is_running = use_signal(|| false);
+    let mut cancel_token = use_signal(|| None::<Arc<CancellationToken>>);
+
+    let mut toml_import_path = use_signal(String::new);
+    let mut toml_export_path = use_signal(|| {
+        paths
+            .data_dir
+            .join("profile-backup.toml")
+            .display()
+            .to_string()
+    });
+
+    rsx! {
+        div { class: "profile-editor-layout",
+            // 1. AI Agent Auto-Fill Card
+            div { class: "card",
+                h3 { class: "card-title", "Auto-Fill Profile from Existing Resume / CV (D-029)" }
+                p { class: "card-subtitle",
+                    "Paste your existing resume or CV text below (or load from a text/markdown file) and run Claude or Antigravity (agy) to automatically extract your contact details, experience entries, verbatim achievement highlights, skills, and domain tags."
+                }
+
+                div { class: "form-row-2col",
+                    div { class: "form-group",
+                        label { "Agent Driver" }
+                        select {
+                            class: "input-field",
+                            disabled: *is_running.read(),
+                            value: "{selected_runner.read()}",
+                            onchange: move |e| selected_runner.set(e.value()),
+                            option { value: "claude", "Claude Code (claude)" }
+                            option { value: "agy", "Antigravity CLI (agy)" }
+                        }
+                    }
+
+                    div { class: "form-group",
+                        div { class: "label-with-copy",
+                            label { "Load Resume Text from File Path (optional)" }
+                            button {
+                                class: "btn btn-secondary btn-xs",
+                                disabled: resume_file_path.read().trim().is_empty() || *is_running.read(),
+                                onclick: move |_| {
+                                    let p = resume_file_path.read().trim().to_string();
+                                    if p.is_empty() {
+                                        return;
+                                    }
+                                    match std::fs::read_to_string(&p) {
+                                        Ok(content) => {
+                                            resume_text.set(content);
+                                            banner_msg.set(Some((false, format!("Loaded resume text from '{p}'."))));
+                                        }
+                                        Err(err) => {
+                                            banner_msg.set(Some((true, format!("Could not read file '{p}': {err}"))));
+                                        }
+                                    }
+                                },
+                                "Load File into Editor"
+                            }
+                        }
+                        input {
+                            r#type: "text",
+                            class: "input-field",
+                            placeholder: "/path/to/resume.txt or resume.md",
+                            disabled: *is_running.read(),
+                            value: "{resume_file_path.read()}",
+                            oninput: move |e| resume_file_path.set(e.value()),
+                        }
+                    }
+                }
+
+                div { class: "form-group",
+                    div { class: "label-with-copy",
+                        label { "Resume / CV Text *" }
+                        span { class: "char-count-badge", "{resume_text.read().chars().count()} chars" }
+                    }
+                    textarea {
+                        class: "textarea-field",
+                        rows: "10",
+                        disabled: *is_running.read(),
+                        placeholder: "Paste your full resume or CV text here (contact info, work experience, bullet points, projects, education, certifications, skills)...",
+                        value: "{resume_text.read()}",
+                        oninput: move |e| resume_text.set(e.value()),
+                    }
+                }
+
+                div { class: "settings-actions",
+                    if !*is_running.read() {
+                        button {
+                            class: "btn btn-primary",
+                            disabled: resume_text.read().trim().is_empty(),
+                            onclick: {
+                                let pool = pool.clone();
+                                let paths = paths.clone();
+                                move |_| {
+                                    let text = resume_text.read().clone();
+                                    let runner_choice = selected_runner.read().clone();
+                                    if text.trim().is_empty() {
+                                        banner_msg.set(Some((true, "Please paste resume text before running auto-fill.".to_string())));
+                                        return;
+                                    }
+
+                                    let token = Arc::new(CancellationToken::new());
+                                    cancel_token.set(Some(token.clone()));
+                                    is_running.set(true);
+                                    banner_msg.set(Some((false, format!("Running {} agent to extract structured profile...", runner_choice))));
+
+                                    let pool = pool.clone();
+                                    let paths = paths.clone();
+                                    spawn(async move {
+                                        let settings = Settings::load(&paths).unwrap_or_default();
+                                        match autofill_profile_from_text(
+                                            &pool,
+                                            &paths,
+                                            &settings,
+                                            Some(&runner_choice),
+                                            &text,
+                                            (*token).clone(),
+                                        )
+                                        .await
+                                        {
+                                            Ok(summary) => {
+                                                ctx.refresh_trigger += 1;
+                                                banner_msg.set(Some((
+                                                    false,
+                                                    format!(
+                                                        "Profile auto-filled via {}! Imported {} links, {} tags, {} skills, {} entries, and {} highlights.",
+                                                        runner_choice,
+                                                        summary.links_count,
+                                                        summary.tags_count,
+                                                        summary.skills_count,
+                                                        summary.entries_count,
+                                                        summary.highlights_count
+                                                    ),
+                                                )));
+                                                section.set(VaultSection::Profile);
+                                            }
+                                            Err(err) => {
+                                                banner_msg.set(Some((true, format!("Auto-fill failed: {err}"))));
+                                            }
+                                        }
+                                        is_running.set(false);
+                                    });
+                                }
+                            },
+                            "Auto-Fill Profile with Agent"
+                        }
+                    } else {
+                        button {
+                            class: "btn btn-danger",
+                            onclick: move |_| {
+                                if let Some(tok) = cancel_token.read().as_ref() {
+                                    tok.cancel();
+                                }
+                                is_running.set(false);
+                                banner_msg.set(Some((true, "Auto-fill cancelled.".to_string())));
+                            },
+                            "Cancel Auto-Fill"
+                        }
+                    }
+                }
+            }
+
+            // 2. Direct TOML Import & Export Card (VAULT-1, VAULT-2)
+            div { class: "card",
+                h3 { class: "card-title", "Import / Export Profile TOML (VAULT-1, VAULT-2)" }
+                p { class: "card-subtitle",
+                    "Import a structured Quire TOML profile file (such as tests/fixtures/vault/full.toml) or export your entire profile to TOML for backup."
+                }
+
+                div { class: "form-row-2col",
+                    div { class: "form-group",
+                        label { "Import from TOML File Path" }
+                        input {
+                            r#type: "text",
+                            class: "input-field",
+                            placeholder: "e.g. tests/fixtures/vault/full.toml",
+                            value: "{toml_import_path.read()}",
+                            oninput: move |e| toml_import_path.set(e.value()),
+                        }
+                        div { style: "margin-top: 8px;",
+                            button {
+                                class: "btn btn-secondary btn-sm",
+                                disabled: toml_import_path.read().trim().is_empty(),
+                                onclick: {
+                                    let pool = pool.clone();
+                                    move |_| {
+                                        let path_str = toml_import_path.read().trim().to_string();
+                                        if path_str.is_empty() {
+                                            return;
+                                        }
+                                        let toml_content = match std::fs::read_to_string(&path_str) {
+                                            Ok(c) => c,
+                                            Err(err) => {
+                                                banner_msg.set(Some((true, format!("Error reading TOML file '{path_str}': {err}"))));
+                                                return;
+                                            }
+                                        };
+                                        let pool = pool.clone();
+                                        spawn(async move {
+                                            match import_vault_from_toml(&pool, &toml_content).await {
+                                                Ok(summary) => {
+                                                    ctx.refresh_trigger += 1;
+                                                    banner_msg.set(Some((
+                                                        false,
+                                                        format!(
+                                                            "Imported profile from '{}': {} links, {} tags, {} skills, {} entries, {} highlights.",
+                                                            path_str,
+                                                            summary.links_count,
+                                                            summary.tags_count,
+                                                            summary.skills_count,
+                                                            summary.entries_count,
+                                                            summary.highlights_count
+                                                        ),
+                                                    )));
+                                                    section.set(VaultSection::Profile);
+                                                }
+                                                Err(err) => {
+                                                    banner_msg.set(Some((true, format!("TOML import error: {err}"))));
+                                                }
+                                            }
+                                        });
+                                    }
+                                },
+                                "Import TOML File"
+                            }
+                        }
+                    }
+
+                    div { class: "form-group",
+                        label { "Export to TOML File Path" }
+                        input {
+                            r#type: "text",
+                            class: "input-field",
+                            placeholder: "/path/to/export.toml",
+                            value: "{toml_export_path.read()}",
+                            oninput: move |e| toml_export_path.set(e.value()),
+                        }
+                        div { style: "margin-top: 8px;",
+                            button {
+                                class: "btn btn-secondary btn-sm",
+                                disabled: toml_export_path.read().trim().is_empty(),
+                                onclick: {
+                                    let pool = pool.clone();
+                                    move |_| {
+                                        let path_str = toml_export_path.read().trim().to_string();
+                                        if path_str.is_empty() {
+                                            return;
+                                        }
+                                        let pool = pool.clone();
+                                        spawn(async move {
+                                            match export_vault_to_toml(&pool).await {
+                                                Ok(toml_str) => {
+                                                    if let Err(err) = std::fs::write(&path_str, toml_str) {
+                                                        banner_msg.set(Some((true, format!("Failed to write '{path_str}': {err}"))));
+                                                    } else {
+                                                        banner_msg.set(Some((false, format!("Exported profile TOML to '{path_str}'."))));
+                                                    }
+                                                }
+                                                Err(err) => {
+                                                    banner_msg.set(Some((true, format!("Export failed: {err}"))));
+                                                }
+                                            }
+                                        });
+                                    }
+                                },
+                                "Export TOML File"
+                            }
                         }
                     }
                 }

@@ -1,7 +1,7 @@
 //! Agent run screen with live events streaming and cancellation (SPEC 12, GUI-3).
 
 use dioxus::prelude::*;
-use quire_agent::{orchestrate_agent_run, ClaudeRunner, RunEvent};
+use quire_agent::{orchestrate_agent_run, AnyRunner, RunEvent};
 use quire_core::sqlx::SqlitePool;
 use quire_core::{list_applications, ApplicationSummary, QuirePaths, Settings};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -130,31 +130,38 @@ impl RunScreenState {
 #[component]
 pub fn RunScreen() -> Element {
     let pool = use_context::<SqlitePool>();
+    let paths = use_context::<QuirePaths>();
     let ctx = use_context::<GuiContext>();
 
+    let initial_runner = use_hook(|| {
+        Settings::load(&paths)
+            .map(|s| s.agent.runner)
+            .unwrap_or_else(|_| "claude".to_string())
+    });
+
     let mut selected_app_id = use_signal(|| (ctx.selected_app_id)());
+    let mut selected_runner = use_signal(|| initial_runner);
     let mut run_state = use_signal(RunScreenState::new);
     let mut cancel_token_sig = use_signal(|| None::<Arc<CancellationToken>>);
 
     // Load available applications
     let pool_for_apps = pool.clone();
-    let refresh_count = (ctx.refresh_trigger)();
     let apps_resource = use_resource(move || {
         let pool = pool_for_apps.clone();
-        let _ = refresh_count;
+        let _ = (ctx.refresh_trigger)();
         async move { list_applications(&pool).await }
     });
 
-    let apps = apps_resource.read();
-    let apps_list: Vec<ApplicationSummary> = match &*apps {
-        Some(Ok(list)) => list.clone(),
-        _ => Vec::new(),
+    let apps_list: Vec<ApplicationSummary> = {
+        let apps = apps_resource.read();
+        match &*apps {
+            Some(Ok(list)) => list.clone(),
+            _ => Vec::new(),
+        }
     };
 
-    // If no app selected but apps exist, select the first
-    if selected_app_id().is_none() && !apps_list.is_empty() {
-        selected_app_id.set(Some(apps_list[0].id.clone()));
-    }
+    // Derive effective application ID without mutating signal during render
+    let effective_app_id = selected_app_id().or_else(|| apps_list.first().map(|a| a.id.clone()));
 
     let is_running = run_state.read().status == RunStatus::Running;
     let elapsed = run_state.read().elapsed_seconds;
@@ -166,7 +173,7 @@ pub fn RunScreen() -> Element {
             div { class: "card run-config-card",
                 h3 { class: "card-title", "Run Agent Tailoring" }
                 p { class: "card-subtitle",
-                    "Select an application and start Claude Code to analyze the job description and compose a tailored CV draft."
+                    "Select an application and agent driver (Claude Code or Antigravity CLI) to analyze the job description and compose a tailored CV draft."
                 }
 
                 div { class: "run-controls-row",
@@ -175,7 +182,7 @@ pub fn RunScreen() -> Element {
                         select {
                             class: "input-field",
                             disabled: is_running,
-                            value: selected_app_id().clone().unwrap_or_default(),
+                            value: effective_app_id.clone().unwrap_or_default(),
                             onchange: move |evt| {
                                 selected_app_id.set(Some(evt.value()));
                             },
@@ -192,15 +199,31 @@ pub fn RunScreen() -> Element {
                         }
                     }
 
+                    div { class: "form-group", style: "min-width: 220px; margin-bottom: 0;",
+                        label { "Agent Driver" }
+                        select {
+                            class: "input-field",
+                            disabled: is_running,
+                            value: "{selected_runner.read()}",
+                            onchange: move |evt| {
+                                selected_runner.set(evt.value());
+                            },
+                            option { value: "claude", "Claude Code (claude)" }
+                            option { value: "agy", "Antigravity CLI (agy)" }
+                        }
+                    }
+
                     div { class: "run-buttons-group",
                         if !is_running {
                             button {
                                 class: "btn btn-primary btn-start-run",
-                                disabled: selected_app_id().is_none() || apps_list.is_empty(),
+                                disabled: effective_app_id.is_none() || apps_list.is_empty(),
                                 onclick: {
                                     let pool = pool.clone();
+                                    let app_id_opt = effective_app_id.clone();
                                     move |_| {
-                                        let Some(app_id) = selected_app_id() else { return };
+                                        let Some(app_id) = app_id_opt.clone() else { return };
+                                        let chosen_runner = selected_runner.read().clone();
                                         let token = Arc::new(CancellationToken::new());
                                         cancel_token_sig.set(Some(token.clone()));
 
@@ -234,13 +257,11 @@ pub fn RunScreen() -> Element {
                                                 }
                                             };
                                             let settings = Settings::load(&paths).unwrap_or_default();
-
-                                            let mut runner = ClaudeRunner::new()
-                                                .with_paths(paths.clone())
-                                                .with_settings(settings.clone());
-                                            if let Ok(cli_path) = std::env::var("QUIRE_CLAUDE_PATH") {
-                                                runner = runner.with_cli_path(cli_path);
-                                            }
+                                            let runner = AnyRunner::from_settings(
+                                                &paths,
+                                                &settings,
+                                                Some(&chosen_runner),
+                                            );
 
                                             let (tx, mut rx) = tokio::sync::mpsc::channel(64);
 

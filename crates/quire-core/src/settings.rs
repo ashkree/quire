@@ -8,11 +8,17 @@ use toml_edit::{value, DocumentMut, Item, Table};
 use crate::error::CoreError;
 use crate::paths::QuirePaths;
 
-/// Agent runner settings (SPEC 14).
+/// Agent runner settings (SPEC 14, D-028).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AgentSettings {
+    /// Active agent runner: `"claude"` (default) or `"agy"` (D-028).
+    #[serde(default = "default_runner")]
+    pub runner: String,
     /// Absolute path to `claude` CLI binary (resolved on demand per AGENT-1).
     pub claude_path: Option<String>,
+    /// Absolute path to `agy` CLI binary (resolved on demand per D-028).
+    #[serde(default)]
+    pub agy_path: Option<String>,
     /// Model name passed as `--model` when set.
     #[serde(default)]
     pub model: Option<String>,
@@ -27,6 +33,10 @@ pub struct AgentSettings {
     pub use_bare: bool,
 }
 
+fn default_runner() -> String {
+    "claude".to_string()
+}
+
 fn default_timeout_secs() -> u64 {
     300
 }
@@ -38,7 +48,9 @@ fn default_max_budget_usd() -> f64 {
 impl Default for AgentSettings {
     fn default() -> Self {
         Self {
+            runner: default_runner(),
             claude_path: None,
+            agy_path: None,
             model: None,
             timeout_secs: default_timeout_secs(),
             max_budget_usd: default_max_budget_usd(),
@@ -174,10 +186,19 @@ impl Settings {
 
         // Update agent section
         let agent_tbl = ensure_table(&mut doc, "agent");
+        if self.agent.runner != "claude" || agent_tbl.contains_key("runner") {
+            agent_tbl["runner"] = value(&self.agent.runner);
+        }
         match &self.agent.claude_path {
             Some(p) => agent_tbl["claude_path"] = value(p),
             None => {
                 agent_tbl.remove("claude_path");
+            }
+        }
+        match &self.agent.agy_path {
+            Some(p) => agent_tbl["agy_path"] = value(p),
+            None => {
+                agent_tbl.remove("agy_path");
             }
         }
         match &self.agent.model {
@@ -223,7 +244,9 @@ fn scan_and_log_unknown_keys(doc: &DocumentMut) {
                     for (sub_key, _) in table.iter() {
                         if !matches!(
                             sub_key,
-                            "claude_path"
+                            "runner"
+                                | "claude_path"
+                                | "agy_path"
                                 | "model"
                                 | "timeout_secs"
                                 | "max_budget_usd"

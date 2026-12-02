@@ -27,7 +27,7 @@ Paste is primary; local fetch second; Jina Reader is an opt-in backend. Reason: 
 **D-007 Email is draft-only** (2026-11-16, accepted)
 Quire shows the subject and body with a copy button and a `mailto:` link. It never sends. Reason: sending needs mail credentials and OAuth, out of proportion for v1.
 
-**D-008 Claude is the only runner in v1** (2026-11-16, accepted)
+**D-008 Claude is the only runner in v1** (2026-11-16, superseded by D-028)
 `agy` is deferred. The `AgentRunner` trait keeps room for it. Open follow-up: check what `agy` supports for non-interactive runs and MCP configuration.
 
 **D-009 Name is Quire** (2026-11-16, accepted)
@@ -109,5 +109,34 @@ For default local fetch (`use_jina == false`), `extract_html_readable_text` pars
 For Jina Reader (`use_jina == true`), HTTP GET to `https://r.jina.ai/<url>` (with `QUIRE_JINA_BASE_URL` / `FetchOptions.jina_base_url` override for testing) extracts reader markdown/plain text.
 All tests use a local loopback `TcpListener` server, keeping tests fully offline and hermetic (`INV-9`).
 
+**D-023 Open-ended dates in RESOLVE-4** (2026-11-17, accepted)
+RESOLVE-4 lists both `Mon YYYY – Present` and `Mon YYYY` alone "for an item without an end". A certification with a start and no end renders `Mon YYYY` (an award date); every other kind with a start and no end renders `Mon YYYY – Present` (DB-8: a null end means current). A start equal to the end also renders `Mon YYYY` alone.
+Reason: a certification has no duration, while a current job or project does. Chosen by the owner after the 2026-11-17 review.
 
+**D-024 VAL-5 counts digits touching letters; letter suffixes only at word end** (2026-11-17, accepted)
+Every maximal digit run is checked, including runs touching letters (`Q3`, `50ms`, `10TB`, `p99`). A `k`, `m`, `bn` or `x` suffix is part of the number only when it ends the word, so `50ms` yields `50` and `5k` yields `5k`; `%` always attaches.
+Reason: the spec defines a number as a maximal run of `\d+([.,]\d+)?`, and skipping runs next to letters let unsourced numbers through. Taking a suffix only at word end keeps `50ms` comparable with a vault `50 ms`. Chosen by the owner after the 2026-11-17 review.
 
+**D-025 Vault import archives referenced rows instead of deleting them** (2026-11-17, proposed)
+VAULT-2 says import replaces the vault; DB-6 allows hard delete only for unreferenced entries. Import therefore treats an entry or highlight absent from the file as follows: already archived, keep it untouched (export omits archived rows, so a round trip must not destroy them); referenced by any artifact, archive it; otherwise delete it. VAULT-4 still refuses when the row is active and a final artifact references it. Rows present in the file are upserted by id and un-archived, and tags are upserted by slug so their ids are stable.
+Reason: reconciles VAULT-2 with DB-6 and makes export then import lossless (VAULT-3).
+
+**D-026 CLI-1 exit codes for agent runs** (2026-11-17, proposed)
+`quire generate` exits 1 when the user can fix the cause: `claude` missing or not logged in, an unknown application or template, or a run they cancelled (Ctrl-C). Agent failures (timeout, crash, unparseable or invalid output) and database or I/O failures exit 2. `quire artifact export` exits 1 for an unknown artifact or an unwritable `--out` path, 2 otherwise.
+Reason: CLI-1 splits user errors from internal ones; agent misbehaviour is not caused by the user's input.
+
+**D-027 Confirming fetched text on the command line** (2026-11-17, proposed)
+`quire app add --url` prints the fetched text to stderr and asks `[y]es / [e]dit / [N]o`. Edit opens `$VISUAL`, `$EDITOR` or `vi` on a temporary file and shows the result again. Anything but yes, including closed stdin, saves nothing and exits 1. The prompt reads stdin even when it is not a terminal, so scripts can answer it.
+Reason: INTAKE-3 requires fetched text to be shown for confirmation and editing before it is saved. Stdout stays the application id (CLI-1).
+
+**D-028 Antigravity (`agy`) runner alongside Claude** (2026-11-21, accepted)
+Supersedes D-008. `AgyRunner` implements `AgentRunner` in `quire-agent` (`name() == "agy"`), verified against `agy --version` `1.5.14`.
+For each run in an isolated `TempDir` (`AGENT-2`), `AgyRunner` stages workspace customizations (`AGENTS.md` with `SYSTEM_PROMPT` and `.agents/plugins/quire/{plugin.json,mcp_config.json}` plus `.agents/mcp_config.json`) so `agy` discovers Quire's MCP server without modifying the user's global `~/.gemini/config/mcp_config.json` (`AGENT-3`), and invokes:
+`agy -p <prompt> --dangerously-skip-permissions --disable-slash-commands --output-format json --json-schema <schema> [--model <model>]`.
+`settings.toml` gains `agent.runner` (`"claude"` default, or `"agy"`) and `agent.agy_path`. The GUI (Settings, Run, and Auto-Fill), `quire generate --runner`, `quire doctor`, and `quire install-mcp --runner` support both `"claude"` and `"agy"`.
+
+**D-029 Agent-powered Profile Auto-Fill from unstructured resume/CV text** (2026-11-21, accepted)
+Users can paste unstructured resume/CV text (or load a text/markdown file) in the GUI's Profile -> Auto-Fill & Import / Export tab (or via `quire autofill <file>`) and invoke the configured agent runner (`claude` or `agy`) with `VAULT_AUTOFILL_SCHEMA_JSON` to extract a structured `TomlVault`. Deterministic post-processing (`sanitize_extracted_vault`) normalizes tag slugs (`DB-9`), ensures all referenced entry/highlight tags exist in top-level tags, coerces dates to `YYYY-MM` (`DB-8`), and fills required organisation/start fields (`DB-7`) before atomic import via `import_vault_from_toml`. The tab also provides direct GUI TOML import and export.
+
+**D-030 Rename Vault to Profile in user-facing GUI and CLI labels** (2026-11-21, accepted)
+The primary sidebar tab (`GUI-1`) is labeled `Profile` (with sub-tabs `Basic Info & Links`, `Entries & Highlights`, `Skills`, `Tags`, and `Auto-Fill & Import / Export`), while keeping internal database table names, MCP tool names (`get_vault`), and CLI output strings stable for compatibility.

@@ -17,7 +17,7 @@ use quire_core::{
 #[command(
     name = "quire",
     version,
-    about = "Quire: local career vault and CV generator"
+    about = "Quire: local career profile (vault) and CV generator"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -30,15 +30,24 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Commands {
-    /// Import vault from a TOML file (replaces current vault)
+    /// Import career profile (vault) from a TOML file (replaces current profile)
     Import {
         /// Path to the TOML file to import
         file: PathBuf,
     },
-    /// Export vault to a TOML file
+    /// Export career profile (vault) to a TOML file
     Export {
         /// Path to the destination TOML file
         file: PathBuf,
+    },
+    /// Auto-fill career profile from an unstructured resume/CV text file using an AI agent (D-029)
+    Autofill {
+        /// Path to the resume/CV text file
+        file: PathBuf,
+
+        /// Agent runner to use ("claude" or "agy"; defaults to settings.agent.runner)
+        #[arg(long)]
+        runner: Option<String>,
     },
     /// Validate, resolve and render a selection to PDF without the agent (SPEC 11)
     Render {
@@ -67,10 +76,14 @@ enum Commands {
         #[command(subcommand)]
         command: AppCommands,
     },
-    /// Run the agent to generate a tailored CV draft for an application (SPEC 11, CLI-2)
+    /// Run the agent to generate a tailored CV draft for an application (SPEC 11, CLI-2, D-028)
     Generate {
         /// Application ID to generate CV for
         application_id: String,
+
+        /// Agent runner override ("claude" or "agy")
+        #[arg(long)]
+        runner: Option<String>,
 
         /// Output as JSON
         #[arg(long)]
@@ -87,9 +100,13 @@ enum Commands {
         #[command(subcommand)]
         command: ArtifactCommands,
     },
-    /// Register quire --mcp with Claude Code for interactive use (SPEC 11)
+    /// Register quire --mcp with Claude Code and/or Antigravity (agy) for interactive use (SPEC 11, D-028)
     #[command(name = "install-mcp")]
-    InstallMcp,
+    InstallMcp {
+        /// Target agent CLI to register with ("claude", "agy", or "all"; defaults to "claude")
+        #[arg(long)]
+        runner: Option<String>,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -133,47 +150,68 @@ enum ArtifactCommands {
     },
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
     let cli = Cli::parse();
 
-    // ARCH-3, INV-4, MCP-1: In --mcp mode, enter stdio MCP server before any GUI code
-    if cli.mcp {
-        return run_mcp().await;
+    // Launch desktop GUI outside any constrained #[tokio::main] block_on context so
+    // Dioxus runs its event loop inside tokio::task::unconstrained (preventing Tokio
+    // cooperative budget starvation on the main GTK/WebView thread).
+    if !cli.mcp && cli.command.is_none() {
+        return gui::run_gui();
     }
 
-    match cli.command {
-        Some(Commands::Import { file }) => run_import(file).await,
-        Some(Commands::Export { file }) => run_export(file).await,
-        Some(Commands::Render {
-            selection,
-            application,
-            template,
-            out,
-        }) => run_render(selection, application, template, out).await,
-        Some(Commands::Finalise { artifact_id }) => run_finalise(artifact_id).await,
-        Some(Commands::App { command }) => match command {
-            AppCommands::Add {
-                company,
-                role,
-                jd_file,
-                url,
-            } => run_app_add(company, role, jd_file, url).await,
-            AppCommands::List { json } => run_app_list(json).await,
-        },
-        Some(Commands::Generate {
-            application_id,
-            json,
-        }) => run_generate(application_id, json).await,
-        Some(Commands::Doctor { json }) => run_doctor(json).await,
-        Some(Commands::Artifact { command }) => match command {
-            ArtifactCommands::Export { artifact_id, out } => {
-                run_artifact_export(artifact_id, out).await
-            }
-        },
-        Some(Commands::InstallMcp) => run_install_mcp().await,
-        None => gui::run_gui(),
-    }
+    let rt = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(err) => {
+            eprintln!("Internal error initializing async runtime: {}", err);
+            return ExitCode::from(2);
+        }
+    };
+
+    rt.block_on(async move {
+        // ARCH-3, INV-4, MCP-1: In --mcp mode, enter stdio MCP server before any GUI code
+        if cli.mcp {
+            return run_mcp().await;
+        }
+
+        match cli.command {
+            Some(Commands::Import { file }) => run_import(file).await,
+            Some(Commands::Export { file }) => run_export(file).await,
+            Some(Commands::Autofill { file, runner }) => run_autofill(file, runner).await,
+            Some(Commands::Render {
+                selection,
+                application,
+                template,
+                out,
+            }) => run_render(selection, application, template, out).await,
+            Some(Commands::Finalise { artifact_id }) => run_finalise(artifact_id).await,
+            Some(Commands::App { command }) => match command {
+                AppCommands::Add {
+                    company,
+                    role,
+                    jd_file,
+                    url,
+                } => run_app_add(company, role, jd_file, url).await,
+                AppCommands::List { json } => run_app_list(json).await,
+            },
+            Some(Commands::Generate {
+                application_id,
+                runner,
+                json,
+            }) => run_generate(application_id, runner, json).await,
+            Some(Commands::Doctor { json }) => run_doctor(json).await,
+            Some(Commands::Artifact { command }) => match command {
+                ArtifactCommands::Export { artifact_id, out } => {
+                    run_artifact_export(artifact_id, out).await
+                }
+            },
+            Some(Commands::InstallMcp { runner }) => run_install_mcp(runner).await,
+            None => unreachable!("GUI mode handled before Tokio runtime startup"),
+        }
+    })
 }
 
 async fn run_mcp() -> ExitCode {
@@ -540,9 +578,18 @@ async fn run_artifact_export(artifact_id: String, out: PathBuf) -> ExitCode {
             eprintln!("Not found: {}", msg);
             ExitCode::from(1)
         }
+        Err(CoreError::Io(err)) => {
+            // The only file written is --out, so an I/O error is a bad destination path.
+            eprintln!(
+                "Error writing '{}': {}. Choose a writable --out path.",
+                out.display(),
+                err
+            );
+            ExitCode::from(1)
+        }
         Err(err) => {
             eprintln!("Error exporting artifact: {}", err);
-            ExitCode::from(1)
+            ExitCode::from(core_error_exit_code(&err))
         }
     }
 }
@@ -589,7 +636,19 @@ async fn run_app_add(
             ..Default::default()
         };
         match quire_core::fetch_url_job_description(target_url, &options).await {
-            Ok(fetched) => (fetched.text, Some(fetched.fetched_at)),
+            Ok(fetched) => match confirm_fetched_text(fetched.text) {
+                Ok(Some(text)) => (text, Some(fetched.fetched_at)),
+                Ok(None) => {
+                    eprintln!(
+                        "Not saved. Answer 'y' to save the fetched text, or pass --jd-file instead of fetching."
+                    );
+                    return ExitCode::from(1);
+                }
+                Err(err) => {
+                    eprintln!("Error confirming the fetched job description: {err}");
+                    return ExitCode::from(1);
+                }
+            },
             Err(err) => {
                 eprintln!(
                     "Error fetching job description from URL '{}': {}",
@@ -627,6 +686,104 @@ async fn run_app_add(
             eprintln!("Internal error: {}", err);
             ExitCode::from(2)
         }
+    }
+}
+
+/// INTAKE-3: show fetched text and ask whether to save, edit or discard it. Returns
+/// `None` when the user declines or stdin is closed, so nothing is ever saved unconfirmed.
+/// The preview and prompt go to stderr so stdout stays the application id (CLI-1).
+fn confirm_fetched_text(mut text: String) -> std::io::Result<Option<String>> {
+    use std::io::{BufRead, Write};
+    let stdin = std::io::stdin();
+    loop {
+        eprintln!(
+            "--- Fetched job description ({} characters) ---\n{}\n--- End of job description ---",
+            text.chars().count(),
+            text
+        );
+        eprint!("Save this job description? [y]es / [e]dit / [N]o: ");
+        std::io::stderr().flush()?;
+        let mut answer = String::new();
+        if stdin.lock().read_line(&mut answer)? == 0 {
+            return Ok(None);
+        }
+        match answer.trim().to_ascii_lowercase().as_str() {
+            "y" | "yes" => return Ok(Some(text)),
+            "e" | "edit" => text = edit_in_editor(&text)?,
+            _ => return Ok(None),
+        }
+    }
+}
+
+/// Open `text` in `$VISUAL`, `$EDITOR` or `vi` and return the edited contents (INTAKE-3).
+fn edit_in_editor(text: &str) -> std::io::Result<String> {
+    let editor = std::env::var("VISUAL")
+        .or_else(|_| std::env::var("EDITOR"))
+        .unwrap_or_else(|_| "vi".to_string());
+    let mut parts = editor.split_whitespace();
+    let program = parts
+        .next()
+        .ok_or_else(|| std::io::Error::other("$EDITOR is empty; set it to an editor command"))?;
+    let path = std::env::temp_dir().join(format!("quire-jd-{}.txt", quire_core::new_id()));
+    std::fs::write(&path, text)?;
+    let status = std::process::Command::new(program)
+        .args(parts)
+        .arg(&path)
+        .status();
+    let edited = std::fs::read_to_string(&path);
+    let _ = std::fs::remove_file(&path);
+    let status = status?;
+    if !status.success() {
+        return Err(std::io::Error::other(format!(
+            "editor '{editor}' exited with {status}"
+        )));
+    }
+    edited
+}
+
+/// CLI-1: 1 for errors the user can fix (bad input, a missing item, a database that needs
+/// a newer Quire), 2 for internal failures.
+fn core_error_exit_code(err: &CoreError) -> u8 {
+    match err {
+        CoreError::NotFound(_)
+        | CoreError::Validation(_)
+        | CoreError::ReferencedByArtifact(_)
+        | CoreError::NonAbsolutePath(_)
+        | CoreError::NewerSchemaVersion { .. }
+        | CoreError::Fetch(_) => 1,
+        CoreError::ProjectDirsNotFound
+        | CoreError::CreateDir { .. }
+        | CoreError::Database(_)
+        | CoreError::Migration(_)
+        | CoreError::Io(_)
+        | CoreError::Render(_) => 2,
+    }
+}
+
+/// CLI-1 for `quire generate`: the user can fix a missing or logged-out `claude`, an unknown
+/// application or template, and a run they cancelled. Agent misbehaviour (timeout, bad or
+/// invalid output, crash) is not the user's input, so it counts as internal.
+fn agent_error_exit_code(err: &quire_agent::AgentError) -> u8 {
+    use quire_agent::AgentError;
+    use quire_core::PipelineError;
+    match err {
+        AgentError::CliNotFound(_) | AgentError::NotLoggedIn(_) | AgentError::Cancelled { .. } => 1,
+        AgentError::Core(e) | AgentError::Pipeline(PipelineError::Core(e)) => {
+            core_error_exit_code(e)
+        }
+        AgentError::Pipeline(
+            PipelineError::ApplicationNotFound(_) | PipelineError::TemplateNotFound(_),
+        ) => 1,
+        AgentError::Pipeline(
+            PipelineError::Validation(_) | PipelineError::Render(_) | PipelineError::Database(_),
+        )
+        | AgentError::TimedOut { .. }
+        | AgentError::ProcessFailed { .. }
+        | AgentError::ParseError(_)
+        | AgentError::MissingStructuredOutput(_)
+        | AgentError::AgentReportedError(_)
+        | AgentError::Io(_)
+        | AgentError::Other(_) => 2,
     }
 }
 
@@ -684,7 +841,66 @@ async fn run_app_list(json: bool) -> ExitCode {
     }
 }
 
-async fn run_generate(application_id: String, json: bool) -> ExitCode {
+async fn run_autofill(file: PathBuf, runner_override: Option<String>) -> ExitCode {
+    let resume_text = match std::fs::read_to_string(&file) {
+        Ok(s) => s,
+        Err(err) => {
+            eprintln!("Error reading resume file '{}': {}", file.display(), err);
+            return ExitCode::from(1);
+        }
+    };
+
+    let paths = match QuirePaths::resolve() {
+        Ok(p) => p,
+        Err(err) => {
+            eprintln!("Internal error resolving quire paths: {}", err);
+            return ExitCode::from(2);
+        }
+    };
+    let pool = match init_pool(&paths).await {
+        Ok(p) => p,
+        Err(err) => {
+            eprintln!("Internal error initializing database pool: {}", err);
+            return ExitCode::from(2);
+        }
+    };
+    let settings = quire_core::Settings::load(&paths).unwrap_or_default();
+    let cancel = tokio_util::sync::CancellationToken::new();
+
+    match quire_agent::autofill_profile_from_text(
+        &pool,
+        &paths,
+        &settings,
+        runner_override.as_deref(),
+        &resume_text,
+        cancel,
+    )
+    .await
+    {
+        Ok(summary) => {
+            println!(
+                "Auto-filled profile from {}: {} links, {} tags, {} skills, {} entries, {} highlights",
+                file.display(),
+                summary.links_count,
+                summary.tags_count,
+                summary.skills_count,
+                summary.entries_count,
+                summary.highlights_count
+            );
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("Auto-fill failed: {}", err);
+            ExitCode::from(agent_error_exit_code(&err))
+        }
+    }
+}
+
+async fn run_generate(
+    application_id: String,
+    runner_override: Option<String>,
+    json: bool,
+) -> ExitCode {
     let paths = match QuirePaths::resolve() {
         Ok(p) => p,
         Err(err) => {
@@ -714,15 +930,21 @@ async fn run_generate(application_id: String, json: bool) -> ExitCode {
         }
     }
 
-    let mut runner = quire_agent::ClaudeRunner::new()
-        .with_paths(paths.clone())
-        .with_settings(settings.clone());
-    if let Ok(cli_path) = std::env::var("QUIRE_CLAUDE_PATH") {
-        runner = runner.with_cli_path(cli_path);
-    }
+    let runner =
+        quire_agent::AnyRunner::from_settings(&paths, &settings, runner_override.as_deref());
 
     let (tx, mut rx) = tokio::sync::mpsc::channel(32);
     let cancel = tokio_util::sync::CancellationToken::new();
+
+    // AGENT-9/AGENT-10: Ctrl-C cancels the run, so the runner kills the claude process
+    // group and orchestration records the run as cancelled instead of leaving it running.
+    let ctrl_c_cancel = cancel.clone();
+    let ctrl_c_handle = tokio::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            eprintln!("Cancelling agent run...");
+            ctrl_c_cancel.cancel();
+        }
+    });
 
     // Spawn progress handler to print events to stderr
     let progress_handle = tokio::spawn(async move {
@@ -749,6 +971,7 @@ async fn run_generate(application_id: String, json: bool) -> ExitCode {
     )
     .await;
 
+    ctrl_c_handle.abort();
     let _ = progress_handle.await;
 
     match res {
@@ -772,12 +995,12 @@ async fn run_generate(application_id: String, json: bool) -> ExitCode {
                 ExitCode::SUCCESS
             } else {
                 eprintln!("Error: run completed but no artifact was created");
-                ExitCode::from(1)
+                ExitCode::from(2)
             }
         }
         Err(err) => {
             eprintln!("Generate failed: {}", err);
-            ExitCode::from(1)
+            ExitCode::from(agent_error_exit_code(&err))
         }
     }
 }
@@ -875,23 +1098,23 @@ async fn run_doctor(json: bool) -> ExitCode {
         }),
     }
 
-    // 5. Claude availability (AGENT-1)
+    // 5. Claude & AGY availability (AGENT-1, D-028)
     let settings = paths_res
         .as_ref()
         .ok()
         .and_then(|p| quire_core::Settings::load(p).ok())
         .unwrap_or_default();
 
-    let mut runner = quire_agent::ClaudeRunner::new();
+    let mut claude_runner = quire_agent::ClaudeRunner::new();
     if let Ok(ref paths) = paths_res {
-        runner = runner.with_paths(paths.clone());
+        claude_runner = claude_runner.with_paths(paths.clone());
     }
-    runner = runner.with_settings(settings);
+    claude_runner = claude_runner.with_settings(settings.clone());
     if let Ok(cli_path) = std::env::var("QUIRE_CLAUDE_PATH") {
-        runner = runner.with_cli_path(cli_path);
+        claude_runner = claude_runner.with_cli_path(cli_path);
     }
 
-    match runner.check().await {
+    match claude_runner.check().await {
         Ok(info) => checks.push(CheckResult {
             name: "claude_cli",
             passed: true,
@@ -902,6 +1125,31 @@ async fn run_doctor(json: bool) -> ExitCode {
             passed: false,
             message: format!("{}", e),
         }),
+    }
+
+    // Check agy CLI when configured as the active runner or when QUIRE_AGY_PATH is set
+    if settings.agent.runner == "agy" || std::env::var("QUIRE_AGY_PATH").is_ok() {
+        let mut agy_runner = quire_agent::AgyRunner::new();
+        if let Ok(ref paths) = paths_res {
+            agy_runner = agy_runner.with_paths(paths.clone());
+        }
+        agy_runner = agy_runner.with_settings(settings);
+        if let Ok(cli_path) = std::env::var("QUIRE_AGY_PATH") {
+            agy_runner = agy_runner.with_cli_path(cli_path);
+        }
+
+        match agy_runner.check().await {
+            Ok(info) => checks.push(CheckResult {
+                name: "agy_cli",
+                passed: true,
+                message: format!("Found {} ({}) at {}", info.name, info.version, info.path),
+            }),
+            Err(e) => checks.push(CheckResult {
+                name: "agy_cli",
+                passed: false,
+                message: format!("{}", e),
+            }),
+        }
     }
 
     let all_passed = checks.iter().all(|c| c.passed);
@@ -1114,7 +1362,76 @@ pub fn install_mcp_to_config(
     }
 }
 
-async fn run_install_mcp() -> ExitCode {
+/// Resolve the path to the Antigravity (`agy`) MCP configuration file (`mcp_config.json`, D-028).
+///
+/// Priority:
+/// 1. `QUIRE_AGY_CONFIG_PATH` env var (explicit override)
+/// 2. If `QUIRE_DATA_DIR` is set, `<QuirePaths.config_dir>/agy_mcp_config.json`
+/// 3. Standard user home directory `~/.gemini/config/mcp_config.json`
+pub fn resolve_agy_config_path() -> Result<PathBuf, String> {
+    if let Ok(path_str) = std::env::var("QUIRE_AGY_CONFIG_PATH") {
+        let trimmed = path_str.trim();
+        if !trimmed.is_empty() {
+            return Ok(PathBuf::from(trimmed));
+        }
+    }
+
+    if std::env::var("QUIRE_DATA_DIR").is_ok() {
+        let paths = QuirePaths::resolve().map_err(|e| e.to_string())?;
+        return Ok(paths.config_dir.join("agy_mcp_config.json"));
+    }
+
+    if let Some(base_dirs) = directories::BaseDirs::new() {
+        Ok(base_dirs
+            .home_dir()
+            .join(".gemini")
+            .join("config")
+            .join("mcp_config.json"))
+    } else {
+        Err("failed to determine user home directory".to_string())
+    }
+}
+
+fn print_install_outcome(outcome: &InstallMcpOutcome, exe_str: &str) {
+    match outcome {
+        InstallMcpOutcome::Created { path } => {
+            println!(
+                "Created {} and registered Quire MCP server:\n  command: \"{}\"\n  args: [\"--mcp\"]",
+                path.display(),
+                exe_str
+            );
+        }
+        InstallMcpOutcome::Added { path } => {
+            println!(
+                "Updated {}: added Quire MCP server:\n  command: \"{}\"\n  args: [\"--mcp\"]",
+                path.display(),
+                exe_str
+            );
+        }
+        InstallMcpOutcome::Updated {
+            path,
+            old_command,
+            old_args,
+        } => {
+            println!(
+                "Updated {}: modified Quire MCP server registration:\n  previous command: {:?}, args: {:?}\n  new command: \"{}\", args: [\"--mcp\"]",
+                path.display(),
+                old_command,
+                old_args,
+                exe_str
+            );
+        }
+        InstallMcpOutcome::AlreadyUpToDate { path } => {
+            println!(
+                "Quire MCP server is already up to date in {}:\n  command: \"{}\"\n  args: [\"--mcp\"]",
+                path.display(),
+                exe_str
+            );
+        }
+    }
+}
+
+async fn run_install_mcp(runner: Option<String>) -> ExitCode {
     let current_exe = match std::env::current_exe() {
         Ok(p) => match p.canonicalize() {
             Ok(cp) => cp,
@@ -1127,61 +1444,115 @@ async fn run_install_mcp() -> ExitCode {
     };
     let exe_str = current_exe.to_string_lossy().to_string();
 
-    let config_path = match resolve_claude_config_path() {
-        Ok(p) => p,
-        Err(err) => {
-            eprintln!("Error resolving Claude configuration path: {}", err);
-            return ExitCode::from(2);
-        }
-    };
+    let target = runner
+        .as_deref()
+        .unwrap_or("claude")
+        .trim()
+        .to_ascii_lowercase();
 
-    match install_mcp_to_config(&config_path, &exe_str) {
-        Ok(outcome) => {
-            match outcome {
-                InstallMcpOutcome::Created { path } => {
-                    println!(
-                        "Created {} and registered Quire MCP server:\n  command: \"{}\"\n  args: [\"--mcp\"]",
-                        path.display(),
-                        exe_str
-                    );
-                }
-                InstallMcpOutcome::Added { path } => {
-                    println!(
-                        "Updated {}: added Quire MCP server:\n  command: \"{}\"\n  args: [\"--mcp\"]",
-                        path.display(),
-                        exe_str
-                    );
-                }
-                InstallMcpOutcome::Updated {
-                    path,
-                    old_command,
-                    old_args,
-                } => {
-                    println!(
-                        "Updated {}: modified Quire MCP server registration:\n  previous command: {:?}, args: {:?}\n  new command: \"{}\", args: [\"--mcp\"]",
-                        path.display(),
-                        old_command,
-                        old_args,
-                        exe_str
-                    );
-                }
-                InstallMcpOutcome::AlreadyUpToDate { path } => {
-                    println!(
-                        "Quire MCP server is already up to date in {}:\n  command: \"{}\"\n  args: [\"--mcp\"]",
-                        path.display(),
-                        exe_str
-                    );
-                }
+    let install_claude = target == "claude" || target == "all";
+    let install_agy = target == "agy" || target == "all";
+
+    if !install_claude && !install_agy {
+        eprintln!(
+            "Error: unknown runner '{}'. Supported values: claude, agy, all",
+            target
+        );
+        return ExitCode::from(1);
+    }
+
+    if install_claude {
+        let config_path = match resolve_claude_config_path() {
+            Ok(p) => p,
+            Err(err) => {
+                eprintln!("Error resolving Claude configuration path: {}", err);
+                return ExitCode::from(2);
             }
-            ExitCode::SUCCESS
+        };
+        match install_mcp_to_config(&config_path, &exe_str) {
+            Ok(outcome) => print_install_outcome(&outcome, &exe_str),
+            Err(err) => {
+                eprintln!(
+                    "Error updating Claude configuration '{}': {}",
+                    config_path.display(),
+                    err
+                );
+                return ExitCode::from(1);
+            }
         }
-        Err(err) => {
-            eprintln!(
-                "Error updating Claude configuration '{}': {}",
-                config_path.display(),
-                err
-            );
-            ExitCode::from(1)
+    }
+
+    if install_agy {
+        let config_path = match resolve_agy_config_path() {
+            Ok(p) => p,
+            Err(err) => {
+                eprintln!("Error resolving AGY configuration path: {}", err);
+                return ExitCode::from(2);
+            }
+        };
+        match install_mcp_to_config(&config_path, &exe_str) {
+            Ok(outcome) => print_install_outcome(&outcome, &exe_str),
+            Err(err) => {
+                eprintln!(
+                    "Error updating AGY configuration '{}': {}",
+                    config_path.display(),
+                    err
+                );
+                return ExitCode::from(1);
+            }
         }
+    }
+
+    ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use quire_agent::AgentError;
+
+    // CLI-1: user-fixable errors exit 1.
+    #[test]
+    fn test_exit_code_user_errors_are_1() {
+        assert_eq!(core_error_exit_code(&CoreError::NotFound("x".into())), 1);
+        assert_eq!(core_error_exit_code(&CoreError::Validation("x".into())), 1);
+        assert_eq!(
+            agent_error_exit_code(&AgentError::CliNotFound("x".into())),
+            1
+        );
+        assert_eq!(
+            agent_error_exit_code(&AgentError::Cancelled { stderr_tail: None }),
+            1
+        );
+        assert_eq!(
+            agent_error_exit_code(&AgentError::Pipeline(
+                quire_core::PipelineError::ApplicationNotFound("x".into())
+            )),
+            1
+        );
+    }
+
+    // CLI-1: internal failures exit 2.
+    #[test]
+    fn test_exit_code_internal_errors_are_2() {
+        assert_eq!(
+            core_error_exit_code(&CoreError::Database(quire_core::sqlx::Error::PoolClosed)),
+            2
+        );
+        assert_eq!(
+            agent_error_exit_code(&AgentError::Core(CoreError::Io(std::io::Error::other("x")))),
+            2
+        );
+        assert_eq!(
+            agent_error_exit_code(&AgentError::TimedOut {
+                timeout_secs: 1,
+                stderr_tail: None
+            }),
+            2
+        );
+        assert_eq!(
+            agent_error_exit_code(&AgentError::ParseError("x".into())),
+            2
+        );
     }
 }

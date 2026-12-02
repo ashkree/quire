@@ -169,14 +169,14 @@ pub async fn orchestrate_agent_run<R: AgentRunner>(
                 }
             };
 
-            // 6. Submit draft via pipeline (AGENT-11)
+            // 6. Submit draft via pipeline (AGENT-11, D-028)
             let draft_res = submit_draft(
                 pool,
                 SubmitDraftInput {
                     application_id: application_id.to_string(),
                     selection,
                     template_id: None,
-                    created_by: "claude".to_string(),
+                    created_by: runner.name().to_string(),
                     run_id: Some(run_id.clone()),
                 },
             )
