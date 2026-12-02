@@ -15,7 +15,7 @@ use quire_core::repo::{get_application, list_artifacts_for_application, list_tem
 use quire_core::settings::Settings;
 use quire_core::sqlx::SqlitePool;
 
-use crate::gui::{GuiContext, Tab};
+use crate::gui::{CreateMode, GuiContext, Tab};
 
 /// Formats a full UUID or run identifier for compact display.
 pub fn format_run_id(run_id: Option<&str>) -> String {
@@ -146,7 +146,8 @@ pub fn HistoryScreen() -> Element {
                                 let app_id = app_id.clone();
                                 move |_| {
                                     ctx.selected_app_id.set(Some(app_id.clone()));
-                                    ctx.active_tab.set(Tab::Run);
+                                    ctx.create_mode.set(CreateMode::Generate);
+                                    ctx.active_tab.set(Tab::Create);
                                 }
                             },
                             "Run Agent for this Application"
@@ -190,7 +191,8 @@ pub fn HistoryScreen() -> Element {
                                 if let Some(id) = &app_id {
                                     ctx.selected_app_id.set(Some(id.clone()));
                                 }
-                                ctx.active_tab.set(Tab::Run);
+                                ctx.create_mode.set(CreateMode::Generate);
+                                ctx.active_tab.set(Tab::Create);
                             }
                         },
                         "Start Agent Run"
@@ -236,7 +238,8 @@ pub fn HistoryScreen() -> Element {
                                                             if let Some(id) = &app_id {
                                                                 ctx.selected_app_id.set(Some(id.clone()));
                                                             }
-                                                            ctx.active_tab.set(Tab::DraftReview);
+                                                            ctx.create_mode.set(CreateMode::DraftReview);
+                                                            ctx.active_tab.set(Tab::Create);
                                                         }
                                                     },
                                                     "Draft Review"

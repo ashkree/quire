@@ -8,7 +8,7 @@ use quire_core::{
 };
 pub use quire_core::{is_valid_status, update_application_status, VALID_STATUSES};
 
-use crate::gui::{GuiContext, Tab};
+use crate::gui::{CreateMode, GuiContext, Tab};
 
 /// Compute client-side intake warnings before saving (INTAKE-5, INTAKE-6).
 pub fn check_intake_warnings(jd_text: &str, is_duplicate_url: bool) -> Vec<String> {
@@ -221,16 +221,17 @@ pub fn ApplicationsScreen() -> Element {
                                             td { class: "text-right action-buttons-cell",
                                                 button {
                                                     class: "btn btn-secondary btn-xs",
-                                                    title: "Start agent run",
+                                                    title: "Generate tailored CV",
                                                     onclick: {
                                                         let mut ctx = ctx;
                                                         let id = app.id.clone();
                                                         move |_| {
                                                             ctx.selected_app_id.set(Some(id.clone()));
-                                                            ctx.active_tab.set(Tab::Run);
+                                                            ctx.create_mode.set(CreateMode::Generate);
+                                                            ctx.active_tab.set(Tab::Create);
                                                         }
                                                     },
-                                                    "Run"
+                                                    "Generate CV"
                                                 }
                                                 button {
                                                     class: "btn btn-secondary btn-xs",
@@ -242,23 +243,11 @@ pub fn ApplicationsScreen() -> Element {
                                                         move |_| {
                                                             ctx.selected_app_id.set(Some(id.clone()));
                                                             ctx.selected_artifact_id.set(None);
-                                                            ctx.active_tab.set(Tab::DraftReview);
+                                                            ctx.create_mode.set(CreateMode::DraftReview);
+                                                            ctx.active_tab.set(Tab::Create);
                                                         }
                                                     },
-                                                    "Review"
-                                                }
-                                                button {
-                                                    class: "btn btn-secondary btn-xs",
-                                                    title: "View history",
-                                                    onclick: {
-                                                        let mut ctx = ctx;
-                                                        let id = app.id.clone();
-                                                        move |_| {
-                                                            ctx.selected_app_id.set(Some(id.clone()));
-                                                            ctx.active_tab.set(Tab::History);
-                                                        }
-                                                    },
-                                                    "History"
+                                                    "Review Draft"
                                                 }
                                             }
                                         }

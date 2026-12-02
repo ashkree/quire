@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
-use crate::gui::{GuiContext, Tab};
+use crate::gui::{CreateMode, GuiContext, Tab};
 
 /// Format elapsed seconds into `mm:ss` or `hh:mm:ss`.
 pub fn format_elapsed(seconds: u64) -> String {
@@ -243,6 +243,7 @@ pub fn RunScreen() -> Element {
                                         });
 
                                         let pool = pool.clone();
+                                        let mut ctx = ctx;
                                         spawn(async move {
                                             let paths = match QuirePaths::resolve() {
                                                 Ok(p) => p,
@@ -288,7 +289,12 @@ pub fn RunScreen() -> Element {
                                             match result {
                                                 Ok(outcome) => {
                                                     if let Some(artifact) = outcome.artifact {
-                                                        run_state.write().finish_success(artifact.id);
+                                                        let art_id = artifact.id;
+                                                        run_state.write().finish_success(art_id.clone());
+                                                        ctx.selected_artifact_id.set(Some(art_id));
+                                                        ctx.refresh_trigger += 1;
+                                                        ctx.create_mode.set(CreateMode::DraftReview);
+                                                        ctx.active_tab.set(Tab::Create);
                                                     } else {
                                                         run_state.write().finish_failure(
                                                             RunStatus::Failed,
@@ -369,7 +375,8 @@ pub fn RunScreen() -> Element {
                                     let art_id = art_id.clone();
                                     move |_| {
                                         ctx.selected_artifact_id.set(Some(art_id.clone()));
-                                        ctx.active_tab.set(Tab::DraftReview);
+                                        ctx.create_mode.set(CreateMode::DraftReview);
+                                        ctx.active_tab.set(Tab::Create);
                                     }
                                 },
                                 "Open in Draft Review ->"

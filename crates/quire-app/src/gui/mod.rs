@@ -1,5 +1,6 @@
 pub mod applications;
 pub mod chat;
+pub mod create;
 pub mod history;
 pub mod log_rotator;
 pub mod review;
@@ -20,41 +21,40 @@ use tokio_util::sync::CancellationToken;
 
 pub use log_rotator::{init_gui_logging, RotatingLogFile, RotatingLogWriter, FIVE_MB};
 
-/// Navigation tabs for the GUI shell (SPEC 12).
+/// Navigation tabs for the GUI shell (SPEC 12, D-033).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
-    Vault,
+    Create,
+    Profile,
     Chat,
     Applications,
-    Run,
-    DraftReview,
-    History,
-    Templates,
     Settings,
+}
+
+/// Active sub-view inside the unified `Create` workspace (D-033).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CreateMode {
+    Generate,
+    DraftReview,
+    Templates,
 }
 
 impl Tab {
     pub fn label(&self) -> &'static str {
         match self {
-            Tab::Vault => "Profile",
+            Tab::Create => "Create",
+            Tab::Profile => "Profile",
             Tab::Chat => "Chat",
             Tab::Applications => "Applications",
-            Tab::Run => "Run",
-            Tab::DraftReview => "Draft Review",
-            Tab::History => "History",
-            Tab::Templates => "Templates",
             Tab::Settings => "Settings",
         }
     }
     pub fn subtitle(&self) -> &'static str {
         match self {
-            Tab::Vault => "Maintain your career profile, experience entries, verbatim highlights, skills, and tags, or auto-fill from an existing resume.",
+            Tab::Create => "Generate tailored CVs and outreach drafts, inspect 2x previews, and finalise.",
+            Tab::Profile => "Maintain your career profile, experience entries, verbatim highlights, skills, and tags, or auto-fill from an existing resume.",
             Tab::Chat => "Talk naturally with your configured agent to update your career profile, log job applications, and draft CVs via MCP tools.",
             Tab::Applications => "Track job applications, fetch or paste job descriptions, and manage statuses.",
-            Tab::Run => "Run Claude Code or Antigravity (agy) against your career profile to compose a tailored CV and email draft.",
-            Tab::DraftReview => "Inspect 2x page previews, check validation warnings, copy outreach emails, and finalise.",
-            Tab::History => "Browse all draft and finalised CV versions for each job application.",
-            Tab::Templates => "Customize Typst CV templates and target page counts with compile-time validation.",
             Tab::Settings => "Configure agent runner (Claude or AGY), paths, timeouts, budgets, intake privacy, and export filenames.",
         }
     }
@@ -64,6 +64,7 @@ impl Tab {
 #[derive(Clone, Copy)]
 pub struct GuiContext {
     pub active_tab: Signal<Tab>,
+    pub create_mode: Signal<CreateMode>,
     pub refresh_trigger: Signal<u64>,
     pub selected_app_id: Signal<Option<String>>,
     pub selected_artifact_id: Signal<Option<String>>,
@@ -162,7 +163,8 @@ pub fn App() -> Element {
         async move { init_pool(&paths).await }
     });
 
-    let mut active_tab = use_signal(|| Tab::Applications);
+    let mut active_tab = use_signal(|| Tab::Create);
+    let mut create_mode = use_signal(|| CreateMode::Generate);
     let mut refresh_trigger = use_signal(|| 0u64);
     let selected_app_id = use_signal(|| None::<String>);
     let selected_artifact_id = use_signal(|| None::<String>);
@@ -171,6 +173,7 @@ pub fn App() -> Element {
 
     let ctx = GuiContext {
         active_tab,
+        create_mode,
         refresh_trigger,
         selected_app_id,
         selected_artifact_id,
@@ -217,43 +220,29 @@ pub fn App() -> Element {
     rsx! {
         style { "{GUI_STYLES}" }
         div { class: "app-shell",
-            aside { class: "sidebar",
-                div { class: "brand",
-                    div { class: "brand-logo", "Q" }
-                    div { class: "brand-text",
-                        h1 { "Quire" }
-                        span { class: "brand-tag", "Career Profile v{env!(\"CARGO_PKG_VERSION\")}" }
-                    }
-                }
-                div { class: "nav-section-label", "WORKSPACE" }
-                nav { class: "nav-links",
+            header { class: "top-rail-wrapper",
+                nav { class: "icon-rail", aria_label: "Primary navigation",
                     for tab in [
-                        Tab::Vault,
+                        Tab::Create,
+                        Tab::Profile,
                         Tab::Chat,
                         Tab::Applications,
-                        Tab::Run,
-                        Tab::DraftReview,
-                        Tab::History,
-                        Tab::Templates,
                         Tab::Settings,
                     ] {
                         button {
                             key: "{tab.label()}",
-                            class: if active_tab() == tab { "nav-item active" } else { "nav-item" },
+                            class: if active_tab() == tab { "rail-icon-btn active" } else { "rail-icon-btn" },
+                            title: "{tab.label()}",
+                            aria_label: "{tab.label()}",
+                            "data-tooltip": "{tab.label()}",
                             onclick: move |_| {
+                                if tab == Tab::Create && active_tab() == Tab::Create && create_mode() == CreateMode::Templates {
+                                    create_mode.set(CreateMode::Generate);
+                                }
                                 active_tab.set(tab);
                             },
-                            span { class: "nav-icon-badge",
-                                {render_tab_icon(tab)}
-                            }
-                            span { class: "nav-item-label", "{tab.label()}" }
+                            {render_tab_icon(tab)}
                         }
-                    }
-                }
-                div { class: "sidebar-footer",
-                    div { class: "sync-indicator",
-                        span { class: "dot" }
-                        span { "SQLite live sync (1s)" }
                     }
                 }
             }
@@ -281,13 +270,27 @@ pub fn App() -> Element {
     }
 }
 
-/// Crisp minimal inline SVG icons for the floating navigation rail.
+/// Crisp minimal inline SVG icons for the floating top icon-only rail.
 fn render_tab_icon(tab: Tab) -> Element {
     match tab {
-        Tab::Vault => rsx! {
+        Tab::Create => rsx! {
             svg {
-                width: "15",
-                height: "15",
+                width: "18",
+                height: "18",
+                view_box: "0 0 24 24",
+                fill: "none",
+                stroke: "currentColor",
+                stroke_width: "1.9",
+                stroke_linecap: "round",
+                stroke_linejoin: "round",
+                path { d: "M12 20h9" }
+                path { d: "M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" }
+            }
+        },
+        Tab::Profile => rsx! {
+            svg {
+                width: "18",
+                height: "18",
                 view_box: "0 0 24 24",
                 fill: "none",
                 stroke: "currentColor",
@@ -300,8 +303,8 @@ fn render_tab_icon(tab: Tab) -> Element {
         },
         Tab::Chat => rsx! {
             svg {
-                width: "15",
-                height: "15",
+                width: "18",
+                height: "18",
                 view_box: "0 0 24 24",
                 fill: "none",
                 stroke: "currentColor",
@@ -313,8 +316,8 @@ fn render_tab_icon(tab: Tab) -> Element {
         },
         Tab::Applications => rsx! {
             svg {
-                width: "15",
-                height: "15",
+                width: "18",
+                height: "18",
                 view_box: "0 0 24 24",
                 fill: "none",
                 stroke: "currentColor",
@@ -326,67 +329,10 @@ fn render_tab_icon(tab: Tab) -> Element {
                 path { d: "M3 12h18" }
             }
         },
-        Tab::Run => rsx! {
-            svg {
-                width: "15",
-                height: "15",
-                view_box: "0 0 24 24",
-                fill: "none",
-                stroke: "currentColor",
-                stroke_width: "1.9",
-                stroke_linecap: "round",
-                stroke_linejoin: "round",
-                polygon { points: "6 4 20 12 6 20 6 4" }
-            }
-        },
-        Tab::DraftReview => rsx! {
-            svg {
-                width: "15",
-                height: "15",
-                view_box: "0 0 24 24",
-                fill: "none",
-                stroke: "currentColor",
-                stroke_width: "1.9",
-                stroke_linecap: "round",
-                stroke_linejoin: "round",
-                path { d: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" }
-                path { d: "M14 3v5h5" }
-                path { d: "M9 14l2 2 4-4" }
-            }
-        },
-        Tab::History => rsx! {
-            svg {
-                width: "15",
-                height: "15",
-                view_box: "0 0 24 24",
-                fill: "none",
-                stroke: "currentColor",
-                stroke_width: "1.9",
-                stroke_linecap: "round",
-                stroke_linejoin: "round",
-                circle { cx: "12", cy: "12", r: "8.5" }
-                path { d: "M12 7.5V12l3 1.8" }
-            }
-        },
-        Tab::Templates => rsx! {
-            svg {
-                width: "15",
-                height: "15",
-                view_box: "0 0 24 24",
-                fill: "none",
-                stroke: "currentColor",
-                stroke_width: "1.9",
-                stroke_linecap: "round",
-                stroke_linejoin: "round",
-                rect { x: "3.5", y: "3.5", width: "17", height: "17", rx: "2.5" }
-                path { d: "M3.5 9.5h17" }
-                path { d: "M10 9.5v11" }
-            }
-        },
         Tab::Settings => rsx! {
             svg {
-                width: "15",
-                height: "15",
+                width: "18",
+                height: "18",
                 view_box: "0 0 24 24",
                 fill: "none",
                 stroke: "currentColor",
@@ -415,19 +361,52 @@ impl PartialEq for PoolProp {
 fn MainWorkspace(pool: PoolProp) -> Element {
     // Provide SqlitePool unconditionally at the top level of MainWorkspace (rules of hooks)
     use_context_provider(|| pool.0.clone());
-    let ctx = use_context::<GuiContext>();
+    let mut ctx = use_context::<GuiContext>();
     let current_tab = (ctx.active_tab)();
+    let current_create_mode = (ctx.create_mode)();
+
+    let (header_title, header_subtitle) =
+        if current_tab == Tab::Create && current_create_mode == CreateMode::Templates {
+            (
+                "Templates",
+                "Customize Typst CV templates and target page counts with compile-time validation.",
+            )
+        } else {
+            (current_tab.label(), current_tab.subtitle())
+        };
 
     rsx! {
         header { class: "content-header",
-            div { class: "content-header-titles",
-                h2 { "{current_tab.label()}" }
-                p { class: "content-header-subtitle", "{current_tab.subtitle()}" }
+            div { class: "content-header-row",
+                div { class: "content-header-titles",
+                    h2 { "{header_title}" }
+                    p { class: "content-header-subtitle", "{header_subtitle}" }
+                }
+                if current_tab == Tab::Create {
+                    div { class: "content-header-actions",
+                        if current_create_mode == CreateMode::Templates {
+                            button {
+                                class: "btn btn-secondary btn-sm",
+                                onclick: move |_| ctx.create_mode.set(CreateMode::Generate),
+                                "← Back to Create"
+                            }
+                        } else {
+                            button {
+                                class: "btn btn-secondary btn-sm",
+                                onclick: move |_| ctx.create_mode.set(CreateMode::Templates),
+                                "Templates"
+                            }
+                        }
+                    }
+                }
             }
         }
         div { class: "screen-container",
             match current_tab {
-                Tab::Vault => rsx! {
+                Tab::Create => rsx! {
+                    create::CreateScreen {}
+                },
+                Tab::Profile => rsx! {
                     vault::VaultScreen {}
                 },
                 Tab::Chat => rsx! {
@@ -435,18 +414,6 @@ fn MainWorkspace(pool: PoolProp) -> Element {
                 },
                 Tab::Applications => rsx! {
                     applications::ApplicationsScreen {}
-                },
-                Tab::Run => rsx! {
-                    run::RunScreen {}
-                },
-                Tab::DraftReview => rsx! {
-                    review::DraftReviewScreen {}
-                },
-                Tab::History => rsx! {
-                    history::HistoryScreen {}
-                },
-                Tab::Templates => rsx! {
-                    templates::TemplatesScreen {}
                 },
                 Tab::Settings => rsx! {
                     settings::SettingsScreen {}
