@@ -41,6 +41,7 @@ pub mod agy;
 pub mod autofill;
 pub mod chat;
 pub mod claude;
+pub mod kit;
 pub mod orchestration;
 mod process;
 
@@ -48,6 +49,7 @@ pub use agy::*;
 pub use autofill::*;
 pub use chat::*;
 pub use claude::*;
+pub use kit::*;
 pub use orchestration::*;
 
 /// Polymorphic agent runner supporting both Claude Code (`claude`) and Antigravity (`agy`) (D-028).

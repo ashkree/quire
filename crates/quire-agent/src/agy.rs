@@ -57,7 +57,9 @@ pub fn extract_structured_json(
     if let Some(obj) = val.as_object() {
         let is_selection = obj.contains_key("summary") && obj.contains_key("entries");
         let is_vault = obj.contains_key("profile") && obj.contains_key("entries");
-        if is_selection || is_vault {
+        let is_extracted_app =
+            obj.contains_key("company") && obj.contains_key("role") && obj.contains_key("jd_text");
+        if is_selection || is_vault || is_extracted_app {
             return Ok(val.clone());
         }
     }
