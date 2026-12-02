@@ -17,5 +17,11 @@ Thumbs.db
 *.swp
 *.swo
 
-# Agent scratch / teamwork metadata
-.agents/
+# Frontend UI build artifacts
+ui/node_modules/
+ui/dist/
+
+# Agent scratch / teamwork metadata (keep project MCP config & skills tracked)
+.agents/*
+!.agents/mcp_config.json
+!.agents/skills/

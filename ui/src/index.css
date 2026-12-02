@@ -1,0 +1,195 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+/* Quire — Floating Paper & Asphalt Theme
+ * Local system font stacks only (INV-9). Zero external CDNs or web fonts.
+ * Strict palette: ZERO pure white and ZERO pure black anywhere.
+ */
+
+:root {
+  color-scheme: light;
+
+  /* Core shadcn/ui tokens mapped to Quire's Paper & Notes palette */
+  --background: #e8e4d8;
+  --foreground: #302f2c;
+
+  --card: #f4f2ea;
+  --card-foreground: #302f2c;
+
+  --popover: #f4f2ea;
+  --popover-foreground: #302f2c;
+
+  --primary: #302f2c;
+  --primary-foreground: #efede3;
+
+  --secondary: #ece9df;
+  --secondary-foreground: #302f2c;
+
+  --muted: #e3dec9;
+  --muted-foreground: #6e6960;
+
+  --accent: #92a9e1;
+  --accent-foreground: #302f2c;
+
+  --destructive: #a84a3e;
+  --destructive-foreground: #efede3;
+
+  --border: #d6cfc0;
+  --input: #d6cfc0;
+  --ring: #92a9e1;
+
+  --radius: 1.125rem;
+
+  /* Quire extended surface & semantic tokens */
+  --paper-soft: #efede3;
+  --paper-inset: #ece9df;
+  --paper-elevated: #e2ddd0;
+  --ink-asphalt-hover: #42403c;
+  --ink-secondary: #5c5952;
+  --ink-muted: #847f75;
+  --border-card: rgba(48, 47, 44, 0.08);
+  --border-strong: #c7c0ae;
+
+  --accent-hover: #7c97da;
+  --accent-text: #4e669e;
+  --accent-soft: rgba(146, 169, 225, 0.2);
+  --accent-border: rgba(146, 169, 225, 0.48);
+  --accent-focus: rgba(146, 169, 225, 0.36);
+
+  --success: #4d7c5f;
+  --success-bg: #e5efe7;
+  --success-border: #bdd3c2;
+  --success-text: #2f5a40;
+
+  --warning: #a36c24;
+  --warning-bg: #f1e9d4;
+  --warning-border: #dcc696;
+  --warning-text: #794d14;
+
+  --danger-bg: #f2e3df;
+  --danger-border: #deb8af;
+  --danger-text: #81332a;
+
+  --info-bg: #e5eaf4;
+  --info-border: #bfcde7;
+  --info-text: #41578c;
+
+  /* Floating Paper Elevation */
+  --shadow-sm: 0 2px 8px rgba(48, 47, 44, 0.04), 0 1px 2px rgba(48, 47, 44, 0.03);
+  --shadow-card: 0 4px 18px rgba(48, 47, 44, 0.05), 0 1px 2px rgba(48, 47, 44, 0.04);
+  --shadow-rail: 0 6px 24px rgba(48, 47, 44, 0.08), 0 1px 3px rgba(48, 47, 44, 0.04);
+  --shadow-pill-active: 0 4px 14px rgba(48, 47, 44, 0.22);
+
+  /* Local System Typography (INV-9) */
+  --font-serif: "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Georgia, "Liberation Serif", serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+
+  /* Offline Tactile Paper Grain Textures (INV-9: inline SVG data URI, zero external URLs) */
+  --paper-grain-canvas: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.72' numOctaves='4' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3CfeComponentTransfer%3E%3CfeFuncR type='linear' slope='1.45' intercept='-0.22'/%3E%3CfeFuncG type='linear' slope='1.45' intercept='-0.22'/%3E%3CfeFuncB type='linear' slope='1.45' intercept='-0.22'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E");
+  --paper-grain-tooth: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='t'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.72' numOctaves='4' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23t)'/%3E%3C/svg%3E");
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --radius-sm: calc(var(--radius) - 8px);
+  --radius-md: calc(var(--radius) - 6px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+
+  --font-sans: var(--font-sans);
+  --font-serif: var(--font-serif);
+  --font-mono: var(--font-mono);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--background);
+    color: var(--foreground);
+    -webkit-font-smoothing: antialiased;
+    font-size: 14px;
+    line-height: 1.55;
+    overflow: hidden;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-heading {
+    font-family: var(--font-serif);
+  }
+}
+
+/* Tactile sandpapery grain on the parchment desk canvas (#E8E4D8) */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background-image: var(--paper-grain-canvas);
+  background-repeat: repeat;
+  background-size: 220px 220px;
+  mix-blend-mode: multiply;
+  opacity: 0.25;
+}
+
+/* Lighter, smoother cotton-paper tooth across floating paper cards */
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9999;
+  background-image: var(--paper-grain-tooth);
+  background-repeat: repeat;
+  background-size: 220px 220px;
+  mix-blend-mode: multiply;
+  opacity: 0.08;
+}
+
+/* Warm Paper Scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: var(--background);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--ink-muted);
+}
