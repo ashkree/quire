@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
-use crate::gui::{CreateMode, GuiContext, Tab};
+use crate::gui::{set_active_runner, CreateMode, GuiContext, Tab};
 
 /// Format elapsed seconds into `mm:ss` or `hh:mm:ss`.
 pub fn format_elapsed(seconds: u64) -> String {
@@ -133,16 +133,10 @@ pub fn RunScreen() -> Element {
     let paths = use_context::<QuirePaths>();
     let ctx = use_context::<GuiContext>();
 
-    let initial_runner = use_hook(|| {
-        Settings::load(&paths)
-            .map(|s| s.agent.runner)
-            .unwrap_or_else(|_| "claude".to_string())
-    });
-
     let mut selected_app_id = use_signal(|| (ctx.selected_app_id)());
-    let mut selected_runner = use_signal(|| initial_runner);
     let mut run_state = use_signal(RunScreenState::new);
     let mut cancel_token_sig = use_signal(|| None::<Arc<CancellationToken>>);
+    let active_runner = (ctx.active_runner)();
 
     // Load available applications
     let pool_for_apps = pool.clone();
@@ -204,9 +198,12 @@ pub fn RunScreen() -> Element {
                         select {
                             class: "input-field",
                             disabled: is_running,
-                            value: "{selected_runner.read()}",
-                            onchange: move |evt| {
-                                selected_runner.set(evt.value());
+                            value: "{active_runner}",
+                            onchange: {
+                                let paths = paths.clone();
+                                move |evt| {
+                                    set_active_runner(ctx, &paths, &evt.value());
+                                }
                             },
                             option { value: "claude", "Claude Code (claude)" }
                             option { value: "agy", "Antigravity CLI (agy)" }
@@ -223,7 +220,7 @@ pub fn RunScreen() -> Element {
                                     let app_id_opt = effective_app_id.clone();
                                     move |_| {
                                         let Some(app_id) = app_id_opt.clone() else { return };
-                                        let chosen_runner = selected_runner.read().clone();
+                                        let chosen_runner = (ctx.active_runner)();
                                         let token = Arc::new(CancellationToken::new());
                                         cancel_token_sig.set(Some(token.clone()));
 

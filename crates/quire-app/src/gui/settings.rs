@@ -7,6 +7,8 @@ use dioxus::prelude::*;
 use quire_core::paths::QuirePaths;
 use quire_core::settings::{AgentSettings, ExportSettings, IntakeSettings, Settings};
 
+use crate::gui::{normalize_runner, GuiContext};
+
 /// Validates settings form inputs.
 pub fn validate_settings_form(
     timeout_secs_str: &str,
@@ -41,12 +43,13 @@ pub fn validate_settings_form(
 #[component]
 pub fn SettingsScreen() -> Element {
     let paths = use_context::<QuirePaths>();
+    let mut ctx = use_context::<GuiContext>();
 
     // Load initial settings
     let initial_settings = use_hook(|| Settings::load(&paths).unwrap_or_default());
 
     // Agent settings signals
-    let mut runner_choice = use_signal(|| initial_settings.agent.runner.clone());
+    let mut runner_choice = use_signal(|| (ctx.active_runner)());
     let mut claude_path = use_signal(|| {
         initial_settings
             .agent
@@ -72,6 +75,15 @@ pub fn SettingsScreen() -> Element {
 
     // Raw document to preserve unknown keys
     let mut raw_settings = use_signal(|| initial_settings.clone());
+
+    // Keep Settings dropdown in sync when the top rail driver switcher changes active_runner
+    use_effect(move || {
+        let active = (ctx.active_runner)();
+        if *runner_choice.peek() != active {
+            runner_choice.set(active.clone());
+            raw_settings.write().agent.runner = active;
+        }
+    });
 
     rsx! {
         div { class: "settings-screen",
@@ -275,11 +287,7 @@ pub fn SettingsScreen() -> Element {
                                     Ok((timeout, budget)) => {
                                         let mut current = raw_settings();
                                         current.agent = AgentSettings {
-                                            runner: if runner_choice().trim() == "agy" {
-                                                "agy".to_string()
-                                            } else {
-                                                "claude".to_string()
-                                            },
+                                            runner: normalize_runner(&runner_choice()).to_string(),
                                             claude_path: if claude_path().trim().is_empty() {
                                                 None
                                             } else {
@@ -313,7 +321,11 @@ pub fn SettingsScreen() -> Element {
 
                                         match current.save(&paths) {
                                             Ok(()) => {
+                                                let saved_runner = current.agent.runner.clone();
                                                 raw_settings.set(current);
+                                                if *ctx.active_runner.peek() != saved_runner {
+                                                    ctx.active_runner.set(saved_runner);
+                                                }
                                                 feedback.set(Some((
                                                     true,
                                                     format!("Settings saved successfully to {}!", paths.settings_path.display()),
@@ -342,7 +354,12 @@ pub fn SettingsScreen() -> Element {
                             let paths = paths.clone();
                             move |_| {
                                 let loaded = Settings::load(&paths).unwrap_or_default();
-                                runner_choice.set(loaded.agent.runner.clone());
+                                let reloaded_runner =
+                                    normalize_runner(&loaded.agent.runner).to_string();
+                                runner_choice.set(reloaded_runner.clone());
+                                if *ctx.active_runner.peek() != reloaded_runner {
+                                    ctx.active_runner.set(reloaded_runner);
+                                }
                                 claude_path.set(loaded.agent.claude_path.clone().unwrap_or_default());
                                 agy_path.set(loaded.agent.agy_path.clone().unwrap_or_default());
                                 model.set(loaded.agent.model.clone().unwrap_or_default());

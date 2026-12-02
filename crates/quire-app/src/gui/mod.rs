@@ -16,7 +16,7 @@ use std::time::Duration;
 use dioxus::desktop::{Config, WindowBuilder};
 use dioxus::prelude::*;
 use quire_core::sqlx::SqlitePool;
-use quire_core::{get_data_version, init_pool, CoreError, QuirePaths};
+use quire_core::{get_data_version, init_pool, CoreError, QuirePaths, Settings};
 use tokio_util::sync::CancellationToken;
 
 pub use log_rotator::{init_gui_logging, RotatingLogFile, RotatingLogWriter, FIVE_MB};
@@ -65,11 +65,46 @@ impl Tab {
 pub struct GuiContext {
     pub active_tab: Signal<Tab>,
     pub create_mode: Signal<CreateMode>,
+    pub active_runner: Signal<String>,
     pub refresh_trigger: Signal<u64>,
     pub selected_app_id: Signal<Option<String>>,
     pub selected_artifact_id: Signal<Option<String>>,
     pub chat_state: Signal<chat::ChatSessionState>,
     pub chat_cancel_token: Signal<Option<Arc<CancellationToken>>>,
+}
+
+/// Normalise an agent runner identifier to `"claude"` or `"agy"`.
+pub fn normalize_runner(runner: &str) -> &'static str {
+    if runner.trim().eq_ignore_ascii_case("agy") {
+        "agy"
+    } else {
+        "claude"
+    }
+}
+
+/// Persist the selected agent runner to `settings.toml` while preserving all other settings and unknown keys (SET-1).
+pub fn persist_active_runner(paths: &QuirePaths, runner: &str) {
+    let normalized = normalize_runner(runner).to_string();
+    let mut settings = Settings::load(paths).unwrap_or_default();
+    if settings.agent.runner == normalized {
+        return;
+    }
+    settings.agent.runner = normalized;
+    if let Err(err) = settings.save(paths) {
+        tracing::warn!("Failed to persist active agent runner: {}", err);
+    }
+}
+
+/// Update `GuiContext.active_runner` immediately and persist to `settings.toml` on a background thread.
+pub fn set_active_runner(mut ctx: GuiContext, paths: &QuirePaths, runner: &str) {
+    let normalized = normalize_runner(runner).to_string();
+    if *ctx.active_runner.peek() != normalized {
+        ctx.active_runner.set(normalized.clone());
+    }
+    let paths_save = paths.clone();
+    tokio::task::spawn_blocking(move || {
+        persist_active_runner(&paths_save, &normalized);
+    });
 }
 
 /// Tracks SQLite `PRAGMA data_version` and detects commits from external processes (ARCH-2).
@@ -165,6 +200,12 @@ pub fn App() -> Element {
 
     let mut active_tab = use_signal(|| Tab::Create);
     let mut create_mode = use_signal(|| CreateMode::Generate);
+    let active_runner = use_signal(|| {
+        let loaded = Settings::load(&paths)
+            .map(|s| s.agent.runner)
+            .unwrap_or_else(|_| "claude".to_string());
+        normalize_runner(&loaded).to_string()
+    });
     let mut refresh_trigger = use_signal(|| 0u64);
     let selected_app_id = use_signal(|| None::<String>);
     let selected_artifact_id = use_signal(|| None::<String>);
@@ -174,6 +215,7 @@ pub fn App() -> Element {
     let ctx = GuiContext {
         active_tab,
         create_mode,
+        active_runner,
         refresh_trigger,
         selected_app_id,
         selected_artifact_id,
@@ -242,6 +284,30 @@ pub fn App() -> Element {
                                 active_tab.set(tab);
                             },
                             {render_tab_icon(tab)}
+                        }
+                    }
+                }
+                div {
+                    class: "driver-switcher",
+                    role: "group",
+                    aria_label: "Active AI driver",
+                    for (driver_id, driver_label, driver_tooltip) in [
+                        ("claude", "Claude", "Use Claude Code CLI (claude)"),
+                        ("agy", "agy", "Use Antigravity CLI (agy)"),
+                    ] {
+                        button {
+                            key: "{driver_id}",
+                            class: if active_runner() == driver_id { "driver-pill-btn active" } else { "driver-pill-btn" },
+                            title: "{driver_tooltip}",
+                            aria_label: "{driver_tooltip}",
+                            aria_pressed: if active_runner() == driver_id { "true" } else { "false" },
+                            onclick: {
+                                let paths = paths.clone();
+                                move |_| {
+                                    set_active_runner(ctx, &paths, driver_id);
+                                }
+                            },
+                            "{driver_label}"
                         }
                     }
                 }
@@ -495,5 +561,29 @@ mod tests {
         assert!(GUI_STYLES.contains("appearance: none;"));
         assert!(GUI_STYLES.contains("select option,"));
         assert!(GUI_STYLES.contains("select optgroup {"));
+    }
+
+    #[test]
+    fn test_normalize_runner_and_persist_preserves_unknown_keys() {
+        assert_eq!(normalize_runner("claude"), "claude");
+        assert_eq!(normalize_runner("agy"), "agy");
+        assert_eq!(normalize_runner(" AGY "), "agy");
+        assert_eq!(normalize_runner("other"), "claude");
+
+        let dir = tempdir().expect("tempdir");
+        let paths = QuirePaths::from_base_dir(dir.path());
+        std::fs::create_dir_all(&paths.config_dir).expect("config dir");
+        std::fs::write(
+            &paths.settings_path,
+            "[agent]\nrunner = \"claude\"\ncustom_key = \"keep\"\n",
+        )
+        .expect("write settings");
+
+        persist_active_runner(&paths, "agy");
+
+        let reloaded = Settings::load(&paths).expect("load settings");
+        assert_eq!(reloaded.agent.runner, "agy");
+        let raw = std::fs::read_to_string(&paths.settings_path).expect("read settings");
+        assert!(raw.contains("custom_key = \"keep\""));
     }
 }

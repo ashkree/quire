@@ -16,7 +16,7 @@ use quire_core::{export_vault_to_toml, import_vault_from_toml, CoreError, QuireP
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
-use crate::gui::GuiContext;
+use crate::gui::{set_active_runner, GuiContext};
 
 /// Profile sub-tabs for organizing the editor (D-029, D-030).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1110,13 +1110,7 @@ fn AutoFillEditor(
     let paths = use_context::<QuirePaths>();
     let mut ctx = use_context::<GuiContext>();
 
-    let initial_runner = use_hook(|| {
-        Settings::load(&paths)
-            .map(|s| s.agent.runner)
-            .unwrap_or_else(|_| "claude".to_string())
-    });
-
-    let mut selected_runner = use_signal(|| initial_runner);
+    let active_runner = (ctx.active_runner)();
     let mut resume_text = use_signal(String::new);
     let mut resume_file_path = use_signal(String::new);
     let mut is_running = use_signal(|| false);
@@ -1146,8 +1140,11 @@ fn AutoFillEditor(
                         select {
                             class: "input-field",
                             disabled: *is_running.read(),
-                            value: "{selected_runner.read()}",
-                            onchange: move |e| selected_runner.set(e.value()),
+                            value: "{active_runner}",
+                            onchange: {
+                                let paths = paths.clone();
+                                move |e| set_active_runner(ctx, &paths, &e.value())
+                            },
                             option { value: "claude", "Claude Code (claude)" }
                             option { value: "agy", "Antigravity CLI (agy)" }
                         }
@@ -1213,7 +1210,7 @@ fn AutoFillEditor(
                                 let paths = paths.clone();
                                 move |_| {
                                     let text = resume_text.read().clone();
-                                    let runner_choice = selected_runner.read().clone();
+                                    let runner_choice = (ctx.active_runner)();
                                     if text.trim().is_empty() {
                                         banner_msg.set(Some((true, "Please paste resume text before running auto-fill.".to_string())));
                                         return;

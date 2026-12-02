@@ -121,12 +121,7 @@ pub fn ChatScreen() -> Element {
     let mut composer_text = use_signal(String::new);
     let mut cancel_token_sig = ctx.chat_cancel_token;
 
-    let active_runner = {
-        let _ = (ctx.refresh_trigger)();
-        Settings::load(&paths)
-            .map(|s| s.agent.runner)
-            .unwrap_or_else(|_| "claude".to_string())
-    };
+    let active_runner = (ctx.active_runner)();
     let runner_label = runner_display_label(&active_runner);
 
     let snapshot = chat_state.read().clone();
@@ -287,10 +282,12 @@ pub fn ChatScreen() -> Element {
 
                                         let paths = paths.clone();
                                         let user_msg = draft.trim().to_string();
+                                        let chosen_runner = (ctx.active_runner)();
                                         // Use spawn_forever so the turn outlives ChatScreen unmount if the user switches tabs mid-turn.
                                         dioxus::core::spawn_forever(async move {
-                                            let settings =
+                                            let mut settings =
                                                 Settings::load(&paths).unwrap_or_default();
+                                            settings.agent.runner = chosen_runner;
                                             let result = run_chat_turn(
                                                 &prior_history,
                                                 &user_msg,
