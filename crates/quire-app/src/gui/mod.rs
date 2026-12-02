@@ -9,12 +9,14 @@ pub mod templates;
 pub mod vault;
 
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::Duration;
 
 use dioxus::desktop::{Config, WindowBuilder};
 use dioxus::prelude::*;
 use quire_core::sqlx::SqlitePool;
 use quire_core::{get_data_version, init_pool, CoreError, QuirePaths};
+use tokio_util::sync::CancellationToken;
 
 pub use log_rotator::{init_gui_logging, RotatingLogFile, RotatingLogWriter, FIVE_MB};
 
@@ -66,6 +68,7 @@ pub struct GuiContext {
     pub selected_app_id: Signal<Option<String>>,
     pub selected_artifact_id: Signal<Option<String>>,
     pub chat_state: Signal<chat::ChatSessionState>,
+    pub chat_cancel_token: Signal<Option<Arc<CancellationToken>>>,
 }
 
 /// Tracks SQLite `PRAGMA data_version` and detects commits from external processes (ARCH-2).
@@ -164,6 +167,7 @@ pub fn App() -> Element {
     let selected_app_id = use_signal(|| None::<String>);
     let selected_artifact_id = use_signal(|| None::<String>);
     let chat_state = use_signal(chat::ChatSessionState::new);
+    let chat_cancel_token = use_signal(|| None::<Arc<CancellationToken>>);
 
     let ctx = GuiContext {
         active_tab,
@@ -171,6 +175,7 @@ pub fn App() -> Element {
         selected_app_id,
         selected_artifact_id,
         chat_state,
+        chat_cancel_token,
     };
     use_context_provider(|| ctx);
     use_context_provider(|| paths.clone());

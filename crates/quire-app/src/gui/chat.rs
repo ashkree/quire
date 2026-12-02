@@ -116,10 +116,10 @@ pub fn ChatScreen() -> Element {
     let paths = use_context::<QuirePaths>();
     let ctx = use_context::<GuiContext>();
 
-    // Keep chat state in GuiContext so switching tabs (e.g. to inspect Profile) preserves the session.
+    // Keep chat state and cancel token in GuiContext so switching tabs mid-turn preserves the session and Cancel button.
     let mut chat_state = ctx.chat_state;
     let mut composer_text = use_signal(String::new);
-    let mut cancel_token_sig = use_signal(|| None::<Arc<CancellationToken>>);
+    let mut cancel_token_sig = ctx.chat_cancel_token;
 
     let active_runner = {
         let _ = (ctx.refresh_trigger)();
@@ -287,7 +287,8 @@ pub fn ChatScreen() -> Element {
 
                                         let paths = paths.clone();
                                         let user_msg = draft.trim().to_string();
-                                        spawn(async move {
+                                        // Use spawn_forever so the turn outlives ChatScreen unmount if the user switches tabs mid-turn.
+                                        dioxus::core::spawn_forever(async move {
                                             let settings =
                                                 Settings::load(&paths).unwrap_or_default();
                                             let result = run_chat_turn(
