@@ -17,16 +17,20 @@ quire-agent = { workspace = true }
 anyhow = { workspace = true }
 clap = { workspace = true, features = ["derive"] }
 directories = { workspace = true }
-dioxus = { workspace = true, features = ["desktop"] }
 readability = { workspace = true }
 reqwest = { workspace = true, features = ["default-tls", "charset", "http2"] }
+serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 sqlx = { workspace = true, features = ["sqlite"] }
+tauri = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal"] }
 tokio-util = { workspace = true }
 tracing = { workspace = true }
 tracing-appender = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
+
+[build-dependencies]
+tauri-build = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

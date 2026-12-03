@@ -155,3 +155,9 @@ GitHub Actions CI (`PLAN T0.3`, `SPEC NFR-4`) is dropped. Local checks (`cargo f
 
 **D-035 Switch GUI shell from Dioxus to Tauri v2 + React + shadcn/ui** (2026-12-02, accepted)
 The desktop GUI shell moves from Dioxus to Tauri v2 with a Vite + React + TypeScript + Tailwind CSS + shadcn/ui frontend under `ui/`, while keeping `quire-core`, `quire-agent`, `quire-mcp`, and the `quire` CLI completely intact (`INV-6`). All invariants (`INV-1`–`INV-9`) and `NFR-3` remain enforced: the UI uses Quire's zero-`#FFFFFF`/zero-`#000000` Paper & Notes theme (`#E8E4D8`/`#F4F2EA`, `#302F2C`, `#92A9E1`), local system font stacks, and offline inline SVG `feTurbulence` paper grain with zero external CDNs or remote fonts (`INV-9`). `ui/src/lib/api.ts` provides a typed dual-mode adapter calling Tauri `invoke` in the desktop app and falling back to an in-memory Clara Vance mock store in browser dev mode. Reason: gives Quire accessible, composable shadcn/ui primitives and faster UI iteration without disturbing the pure Rust core, Typst renderer, MCP server, or agent orchestration crates.
+
+**D-036 Pinned Tauri v2 dependency versions** (2026-12-03, accepted)
+Supersedes the `dioxus` entry in D-016 per D-035. `crates/quire-app` replaces `dioxus = "=0.7.10"` with pinned exact Tauri v2 dependencies in the workspace `Cargo.toml`:
+- `tauri = "=2.13.0"` (desktop shell, `quire-app` only)
+- `tauri-build = "=2.8.0"` (build-time context/asset embedding, `quire-app` build-dependency only)
+Reason: preserves exact version pinning (`AGENTS.md`, D-016) while embedding `ui/dist` into the single `quire` binary (`NFR-3`) and keeping `quire-core`, `quire-agent`, and `quire-mcp` untouched (`INV-6`).

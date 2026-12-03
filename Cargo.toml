@@ -21,8 +21,9 @@ quire-mcp = { path = "crates/quire-mcp" }
 quire-agent = { path = "crates/quire-agent" }
 quire-app = { path = "crates/quire-app" }
 
-# Pinned external dependencies (D-016)
-dioxus = { version = "=0.7.10" }
+# Pinned external dependencies (D-016, D-035)
+tauri = { version = "=2.13.0" }
+tauri-build = { version = "=2.8.0" }
 rmcp = { version = "=3.10.0" }
 typst-as-lib = "=0.17.0"
 typst = "=0.15.1"

@@ -1,0 +1,989 @@
+//! Tauri v2 IPC command handlers wrapping `quire-core` and `quire-agent` (D-035, INV-1, INV-6).
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use quire_agent::{
+    autofill_profile_from_text, extract_application_details, run_chat_turn as agent_run_chat_turn,
+    select_kit_content as agent_select_kit_content,
+    tweak_kit_selection as agent_tweak_kit_selection, AgentRunner, AgyRunner, ChatMessage,
+    ChatResponse, ClaudeRunner, ExtractedApplication,
+};
+use quire_core::sqlx::SqlitePool;
+use quire_core::{
+    add_profile_link, add_skill, create_application as core_create_application, create_entry,
+    create_highlight, data_version, delete_profile_link, delete_skill as core_delete_skill,
+    delete_tag as core_delete_tag, embedded_fonts, export_artifact_pdf as core_export_artifact_pdf,
+    export_vault_to_toml, fetch_url_text, finalise_artifact_with_export, get_artifact,
+    get_default_template, get_entry, get_highlight, get_profile, get_profile_link, get_skill,
+    get_template, import_vault_from_toml, list_all_highlights, list_artifacts_for_application,
+    list_entries, list_profile_links, list_skills, list_tags,
+    list_templates as core_list_templates, render_preview, resolve,
+    set_default_template as core_set_default_template, soft_delete_entry, soft_delete_highlight,
+    submit_draft, update_application_status as core_update_application_status, update_entry,
+    update_highlight, update_profile, update_profile_link, update_skill, update_template,
+    upsert_tag as core_upsert_tag, validate, validate_template, Application, ApplicationStatus,
+    Artifact, ArtifactState, Entry, Highlight, ImportSummary, NewEntry, NewHighlight,
+    NewProfileLink, NewSkill, NewTag, Profile, ProfileInput, ProfileLink, QuirePaths, ResolvedCv,
+    Selection, Settings, Skill, SubmitDraftInput, Tag, Template, VaultSnapshot, Warning,
+    DEFAULT_TEMPLATE,
+};
+use serde::{Deserialize, Serialize};
+use tauri::State;
+use tokio_util::sync::CancellationToken;
+
+use super::normalize_runner;
+
+/// Managed Tauri state shared across all IPC commands.
+pub struct AppState {
+    pub pool: SqlitePool,
+    pub paths: QuirePaths,
+    active_runs: Arc<Mutex<HashMap<String, (u64, CancellationToken)>>>,
+    next_run_seq: AtomicU64,
+}
+
+impl AppState {
+    pub fn new(pool: SqlitePool, paths: QuirePaths) -> Self {
+        Self {
+            pool,
+            paths,
+            active_runs: Arc::new(Mutex::new(HashMap::new())),
+            next_run_seq: AtomicU64::new(1),
+        }
+    }
+
+    /// Register a fresh cancellation token under `key`, cancelling any prior in-flight run with the same key.
+    fn register_cancel(&self, key: &str) -> (u64, CancellationToken) {
+        let seq = self.next_run_seq.fetch_add(1, Ordering::Relaxed);
+        let token = CancellationToken::new();
+        if let Ok(mut map) = self.active_runs.lock() {
+            if let Some((_, prev)) = map.insert(key.to_string(), (seq, token.clone())) {
+                prev.cancel();
+            }
+        }
+        (seq, token)
+    }
+
+    /// Remove the cancellation token for `key` if it still matches `seq`.
+    fn clear_cancel(&self, key: &str, seq: u64) {
+        if let Ok(mut map) = self.active_runs.lock() {
+            if map
+                .get(key)
+                .is_some_and(|(stored_seq, _)| *stored_seq == seq)
+            {
+                map.remove(key);
+            }
+        }
+    }
+
+    /// Cancel an active run by key, returning `true` if a running task was signalled.
+    fn cancel(&self, key: &str) -> bool {
+        if let Ok(mut map) = self.active_runs.lock() {
+            if let Some((_, token)) = map.remove(key) {
+                token.cancel();
+                return true;
+            }
+        }
+        false
+    }
+}
+
+// ---------------------------------------------------------------------------
+// IPC DTOs matching `ui/src/lib/types.ts`
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize)]
+pub struct VaultBundle {
+    pub profile: Option<Profile>,
+    pub links: Vec<ProfileLink>,
+    pub entries: Vec<Entry>,
+    pub highlights: Vec<Highlight>,
+    pub skills: Vec<Skill>,
+    pub tags: Vec<Tag>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct NewApplicationInput {
+    pub company: String,
+    pub role: String,
+    pub source_url: Option<String>,
+    pub jd_text: String,
+    pub status: Option<ApplicationStatus>,
+}
+
+/// Artifact metadata without `pdf_bytes` to keep IPC payloads lightweight.
+#[derive(Debug, Clone, Serialize)]
+pub struct ArtifactDto {
+    pub id: String,
+    pub application_id: String,
+    pub version: i64,
+    pub state: ArtifactState,
+    pub selection_json: String,
+    pub resolved_json: String,
+    pub template_id: Option<String>,
+    pub template_source: String,
+    pub template_sha256: String,
+    pub typst_version: String,
+    pub quire_version: String,
+    pub pdf_sha256: String,
+    pub page_count: i64,
+    pub warnings_json: String,
+    pub email_subject: Option<String>,
+    pub email_body: Option<String>,
+    pub created_by: String,
+    pub run_id: Option<String>,
+    pub created_at: String,
+    pub finalised_at: Option<String>,
+}
+
+impl From<Artifact> for ArtifactDto {
+    fn from(a: Artifact) -> Self {
+        Self {
+            id: a.id,
+            application_id: a.application_id,
+            version: a.version,
+            state: a.state,
+            selection_json: a.selection_json,
+            resolved_json: a.resolved_json,
+            template_id: a.template_id,
+            template_source: a.template_source,
+            template_sha256: a.template_sha256,
+            typst_version: a.typst_version,
+            quire_version: a.quire_version,
+            pdf_sha256: a.pdf_sha256,
+            page_count: a.page_count,
+            warnings_json: a.warnings_json,
+            email_subject: a.email_subject,
+            email_body: a.email_body,
+            created_by: a.created_by,
+            run_id: a.run_id,
+            created_at: a.created_at,
+            finalised_at: a.finalised_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct KitSelectionDto {
+    pub selection: Selection,
+    pub warnings: Vec<Warning>,
+    pub runner_name: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DoctorCheck {
+    pub name: String,
+    pub ok: bool,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DoctorReport {
+    pub ok: bool,
+    pub data_dir: String,
+    pub config_dir: String,
+    pub checks: Vec<DoctorCheck>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ImportSummaryDto {
+    pub profile_updated: bool,
+    pub links_count: usize,
+    pub tags_count: usize,
+    pub skills_count: usize,
+    pub entries_count: usize,
+    pub highlights_count: usize,
+}
+
+impl From<ImportSummary> for ImportSummaryDto {
+    fn from(s: ImportSummary) -> Self {
+        Self {
+            profile_updated: s.profile_updated,
+            links_count: s.links_count,
+            tags_count: s.tags_count,
+            skills_count: s.skills_count,
+            entries_count: s.entries_count,
+            highlights_count: s.highlights_count,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PreviewResultDto {
+    pub page_previews: Vec<String>,
+    pub page_count: u32,
+    pub warnings: Vec<Warning>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FinaliseDto {
+    pub artifact: ArtifactDto,
+    pub exported_path: Option<String>,
+    pub export_warning: Option<String>,
+}
+
+// ---------------------------------------------------------------------------
+// Vault & Profile Commands
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn get_vault(state: State<'_, AppState>) -> Result<VaultBundle, String> {
+    let profile = get_profile(&state.pool).await.map_err(|e| e.to_string())?;
+    let links = list_profile_links(&state.pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    let entries = list_entries(&state.pool, true)
+        .await
+        .map_err(|e| e.to_string())?;
+    let highlights = list_all_highlights(&state.pool, true)
+        .await
+        .map_err(|e| e.to_string())?;
+    let skills = list_skills(&state.pool).await.map_err(|e| e.to_string())?;
+    let tags = list_tags(&state.pool).await.map_err(|e| e.to_string())?;
+
+    Ok(VaultBundle {
+        profile,
+        links,
+        entries,
+        highlights,
+        skills,
+        tags,
+    })
+}
+
+#[tauri::command]
+pub async fn save_profile(
+    state: State<'_, AppState>,
+    input: ProfileInput,
+) -> Result<Profile, String> {
+    update_profile(&state.pool, &input)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn upsert_link(
+    state: State<'_, AppState>,
+    input: NewProfileLink,
+) -> Result<ProfileLink, String> {
+    if let Some(ref id) = input.id {
+        if let Some(existing) = get_profile_link(&state.pool, id)
+            .await
+            .map_err(|e| e.to_string())?
+        {
+            let updated = ProfileLink {
+                id: existing.id,
+                label: input.label,
+                url: input.url,
+                sort_order: input.sort_order.unwrap_or(existing.sort_order),
+            };
+            return update_profile_link(&state.pool, &updated)
+                .await
+                .map_err(|e| e.to_string());
+        }
+    }
+    add_profile_link(&state.pool, &input)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn delete_link(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    delete_profile_link(&state.pool, &id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn upsert_entry(state: State<'_, AppState>, input: NewEntry) -> Result<Entry, String> {
+    if let Some(ref id) = input.id {
+        if let Some(existing) = get_entry(&state.pool, id)
+            .await
+            .map_err(|e| e.to_string())?
+        {
+            let updated = Entry {
+                id: existing.id,
+                kind: input.kind,
+                title: input.title,
+                organisation: input.organisation,
+                location: input.location,
+                url: input.url,
+                description: input.description,
+                start_month: input.start_month,
+                end_month: input.end_month,
+                sort_order: input.sort_order.unwrap_or(existing.sort_order),
+                archived_at: input.archived_at.or(existing.archived_at),
+                updated_at: existing.updated_at,
+            };
+            return update_entry(&state.pool, &updated)
+                .await
+                .map_err(|e| e.to_string());
+        }
+    }
+    create_entry(&state.pool, &input)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn archive_entry(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    soft_delete_entry(&state.pool, &id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn upsert_highlight(
+    state: State<'_, AppState>,
+    input: NewHighlight,
+) -> Result<Highlight, String> {
+    if let Some(ref id) = input.id {
+        if let Some(existing) = get_highlight(&state.pool, id)
+            .await
+            .map_err(|e| e.to_string())?
+        {
+            let updated = Highlight {
+                id: existing.id,
+                entry_id: input.entry_id,
+                body: input.body,
+                sort_order: input.sort_order.unwrap_or(existing.sort_order),
+                archived_at: input.archived_at.or(existing.archived_at),
+                updated_at: existing.updated_at,
+            };
+            return update_highlight(&state.pool, &updated)
+                .await
+                .map_err(|e| e.to_string());
+        }
+    }
+    create_highlight(&state.pool, &input)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn archive_highlight(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    soft_delete_highlight(&state.pool, &id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn upsert_skill(state: State<'_, AppState>, input: NewSkill) -> Result<Skill, String> {
+    if let Some(ref id) = input.id {
+        if let Some(existing) = get_skill(&state.pool, id)
+            .await
+            .map_err(|e| e.to_string())?
+        {
+            let updated = Skill {
+                id: existing.id,
+                name: input.name,
+                category: input.category,
+                sort_order: input.sort_order.unwrap_or(existing.sort_order),
+            };
+            return update_skill(&state.pool, &updated)
+                .await
+                .map_err(|e| e.to_string());
+        }
+    }
+    add_skill(
+        &state.pool,
+        &input.name,
+        input.category.as_deref(),
+        input.sort_order.unwrap_or(0),
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn delete_skill(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    core_delete_skill(&state.pool, &id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn upsert_tag(state: State<'_, AppState>, input: NewTag) -> Result<Tag, String> {
+    let raw_slug = if input.slug.trim().is_empty() {
+        input.label.as_str()
+    } else {
+        input.slug.as_str()
+    };
+    core_upsert_tag(&state.pool, raw_slug, Some(&input.label))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn delete_tag(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    core_delete_tag(&state.pool, &id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn import_vault_toml(
+    state: State<'_, AppState>,
+    toml_str: String,
+) -> Result<ImportSummaryDto, String> {
+    import_vault_from_toml(&state.pool, &toml_str)
+        .await
+        .map(ImportSummaryDto::from)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn export_vault_toml(state: State<'_, AppState>) -> Result<String, String> {
+    export_vault_to_toml(&state.pool)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn autofill_profile(
+    state: State<'_, AppState>,
+    resume_text: String,
+) -> Result<ImportSummaryDto, String> {
+    let settings = Settings::load(&state.paths).unwrap_or_default();
+    let (seq, cancel) = state.register_cancel("autofill");
+    let res = autofill_profile_from_text(
+        &state.pool,
+        &state.paths,
+        &settings,
+        None,
+        &resume_text,
+        cancel,
+    )
+    .await;
+    state.clear_cancel("autofill", seq);
+    res.map(ImportSummaryDto::from).map_err(|e| e.to_string())
+}
+
+// ---------------------------------------------------------------------------
+// Applications & Artifacts Commands
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn list_applications(state: State<'_, AppState>) -> Result<Vec<Application>, String> {
+    sqlx::query_as::<_, Application>(
+        "SELECT id, company, role, source_url, jd_text, jd_fetched_at, status, created_at, updated_at \
+         FROM applications ORDER BY updated_at DESC, created_at DESC",
+    )
+    .fetch_all(&state.pool)
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn create_application(
+    state: State<'_, AppState>,
+    input: NewApplicationInput,
+) -> Result<Application, String> {
+    let app = core_create_application(
+        &state.pool,
+        &input.company,
+        &input.role,
+        &input.jd_text,
+        input.source_url.as_deref(),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+
+    if let Some(status) = input.status {
+        if status != ApplicationStatus::New {
+            return core_update_application_status(&state.pool, &app.id, status.as_str())
+                .await
+                .map_err(|e| e.to_string());
+        }
+    }
+
+    Ok(app)
+}
+
+#[tauri::command]
+pub async fn update_application_status(
+    state: State<'_, AppState>,
+    id: String,
+    status: ApplicationStatus,
+) -> Result<Application, String> {
+    core_update_application_status(&state.pool, &id, status.as_str())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn fetch_job_url(state: State<'_, AppState>, url: String) -> Result<String, String> {
+    let settings = Settings::load(&state.paths).unwrap_or_default();
+    fetch_url_text(&url, settings.intake.use_jina)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn list_artifacts(
+    state: State<'_, AppState>,
+    application_id: Option<String>,
+) -> Result<Vec<ArtifactDto>, String> {
+    let artifacts = match application_id {
+        Some(app_id) if !app_id.trim().is_empty() => {
+            list_artifacts_for_application(&state.pool, &app_id)
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        _ => sqlx::query_as::<_, Artifact>(
+            "SELECT id, application_id, version, state, selection_json, resolved_json, \
+             template_id, template_source, template_sha256, typst_version, quire_version, \
+             pdf_bytes, pdf_sha256, page_count, warnings_json, email_subject, email_body, \
+             created_by, run_id, created_at, finalised_at \
+             FROM artifacts ORDER BY created_at DESC, version DESC",
+        )
+        .fetch_all(&state.pool)
+        .await
+        .map_err(|e| e.to_string())?,
+    };
+
+    Ok(artifacts.into_iter().map(ArtifactDto::from).collect())
+}
+
+// ---------------------------------------------------------------------------
+// Templates Commands
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn list_templates(state: State<'_, AppState>) -> Result<Vec<Template>, String> {
+    core_list_templates(&state.pool)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn save_template(
+    state: State<'_, AppState>,
+    id: String,
+    typst_source: String,
+    page_target: i64,
+) -> Result<Template, String> {
+    // RENDER-3: Validate template compiles before saving.
+    validate_template(&typst_source).map_err(|e| e.to_string())?;
+    update_template(&state.pool, &id, page_target, &typst_source)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn set_default_template(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    core_set_default_template(&state.pool, &id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+// ---------------------------------------------------------------------------
+// Settings & Driver Switcher Commands
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn get_settings(state: State<'_, AppState>) -> Result<Settings, String> {
+    Settings::load(&state.paths).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn save_settings(
+    state: State<'_, AppState>,
+    mut settings: Settings,
+) -> Result<Settings, String> {
+    // Preserve raw_doc and unknown keys from disk (SET-1).
+    let mut existing = Settings::load(&state.paths).unwrap_or_default();
+    settings.agent.runner = normalize_runner(&settings.agent.runner).to_string();
+    existing.agent = settings.agent;
+    existing.intake = settings.intake;
+    existing.export = settings.export;
+    existing.save(&state.paths).map_err(|e| e.to_string())?;
+    Ok(existing)
+}
+
+#[tauri::command]
+pub async fn set_active_runner(
+    state: State<'_, AppState>,
+    runner: String,
+) -> Result<Settings, String> {
+    let normalized = normalize_runner(&runner).to_string();
+    let mut settings = Settings::load(&state.paths).unwrap_or_default();
+    settings.agent.runner = normalized;
+    settings.save(&state.paths).map_err(|e| e.to_string())?;
+    Ok(settings)
+}
+
+// ---------------------------------------------------------------------------
+// 3-Step Kit Flow, Deterministic Render/Finalise & Chat Commands
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn extract_application(
+    state: State<'_, AppState>,
+    raw_note: String,
+) -> Result<ExtractedApplication, String> {
+    let settings = Settings::load(&state.paths).unwrap_or_default();
+    let (seq, cancel) = state.register_cancel("extract_application");
+    let res = extract_application_details(&raw_note, &settings, &state.paths, cancel).await;
+    state.clear_cancel("extract_application", seq);
+    res.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn select_kit_content(
+    state: State<'_, AppState>,
+    application_id: String,
+) -> Result<KitSelectionDto, String> {
+    let settings = Settings::load(&state.paths).unwrap_or_default();
+    let (seq, cancel) = state.register_cancel("select_kit_content");
+    let res = agent_select_kit_content(
+        &state.pool,
+        &application_id,
+        &settings,
+        &state.paths,
+        cancel,
+    )
+    .await;
+    state.clear_cancel("select_kit_content", seq);
+    res.map(|r| KitSelectionDto {
+        selection: r.selection,
+        warnings: r.warnings,
+        runner_name: r.runner_name,
+    })
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn tweak_kit_selection(
+    state: State<'_, AppState>,
+    application_id: String,
+    current: Selection,
+    instruction: String,
+) -> Result<KitSelectionDto, String> {
+    let settings = Settings::load(&state.paths).unwrap_or_default();
+    let (seq, cancel) = state.register_cancel("tweak_kit_selection");
+    let res = agent_tweak_kit_selection(
+        &state.pool,
+        &application_id,
+        &current,
+        &instruction,
+        &settings,
+        &state.paths,
+        cancel,
+    )
+    .await;
+    state.clear_cancel("tweak_kit_selection", seq);
+    res.map(|r| KitSelectionDto {
+        selection: r.selection,
+        warnings: r.warnings,
+        runner_name: r.runner_name,
+    })
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn preview_selection(
+    state: State<'_, AppState>,
+    selection: Selection,
+    template_id: Option<String>,
+) -> Result<PreviewResultDto, String> {
+    let (template_source, page_target) = match template_id {
+        Some(ref id) if !id.trim().is_empty() => {
+            let tmpl = get_template(&state.pool, id)
+                .await
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| format!("Template '{id}' not found"))?;
+            (tmpl.typst_source, tmpl.page_target)
+        }
+        _ => match get_default_template(&state.pool)
+            .await
+            .map_err(|e| e.to_string())?
+        {
+            Some(tmpl) => (tmpl.typst_source, tmpl.page_target),
+            None => (DEFAULT_TEMPLATE.to_string(), 1),
+        },
+    };
+
+    let snapshot = VaultSnapshot::load(&state.pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut warnings = validate(&selection, &snapshot).map_err(|errs| {
+        errs.iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; ")
+    })?;
+
+    let resolved_cv = resolve(&selection, &snapshot);
+
+    // Offload CPU-bound Typst preview rendering onto a blocking thread (GUI-8).
+    let png_pages =
+        tokio::task::spawn_blocking(move || render_preview(&template_source, &resolved_cv))
+            .await
+            .map_err(|e| format!("Preview task failed: {e}"))?
+            .map_err(|e| e.to_string())?;
+
+    let page_count = png_pages.len() as u32;
+    if page_count > page_target as u32 {
+        warnings.push(Warning {
+            code: "OVER_PAGE_TARGET".to_string(),
+            message: format!(
+                "Rendered CV has {page_count} pages, exceeding template page target of {page_target}"
+            ),
+        });
+    }
+
+    let page_previews = png_pages.iter().map(|b| png_data_uri(b)).collect();
+    Ok(PreviewResultDto {
+        page_previews,
+        page_count,
+        warnings,
+    })
+}
+
+#[tauri::command]
+pub async fn save_draft(
+    state: State<'_, AppState>,
+    application_id: String,
+    selection: Selection,
+    template_id: Option<String>,
+) -> Result<ArtifactDto, String> {
+    let settings = Settings::load(&state.paths).unwrap_or_default();
+    let created_by = normalize_runner(&settings.agent.runner).to_string();
+    let res = submit_draft(
+        &state.pool,
+        SubmitDraftInput {
+            application_id,
+            selection,
+            template_id,
+            created_by,
+            run_id: None,
+        },
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+
+    Ok(ArtifactDto::from(res.artifact))
+}
+
+#[tauri::command]
+pub async fn render_artifact_preview(
+    state: State<'_, AppState>,
+    artifact_id: String,
+) -> Result<Vec<String>, String> {
+    let artifact = get_artifact(&state.pool, &artifact_id)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("Artifact '{artifact_id}' not found"))?;
+
+    let resolved: ResolvedCv = serde_json::from_str(&artifact.resolved_json)
+        .map_err(|e| format!("Failed to parse artifact resolved_json: {e}"))?;
+    let template_source = artifact.template_source;
+
+    let png_pages =
+        tokio::task::spawn_blocking(move || render_preview(&template_source, &resolved))
+            .await
+            .map_err(|e| format!("Preview task failed: {e}"))?
+            .map_err(|e| e.to_string())?;
+
+    Ok(png_pages.iter().map(|b| png_data_uri(b)).collect())
+}
+
+/// User-triggered finalisation of a draft artifact (INV-1: never exposed to agents).
+#[tauri::command]
+pub async fn finalise_artifact(
+    state: State<'_, AppState>,
+    artifact_id: String,
+) -> Result<FinaliseDto, String> {
+    let settings = Settings::load(&state.paths).unwrap_or_default();
+    let export_dir = settings.export_dir(&state.paths);
+    let filename_template = settings.export.filename.clone();
+
+    let res = finalise_artifact_with_export(
+        &state.pool,
+        &artifact_id,
+        Some(&export_dir),
+        Some(&filename_template),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+
+    Ok(FinaliseDto {
+        artifact: ArtifactDto::from(res.artifact),
+        exported_path: res.exported_path.map(|p| p.display().to_string()),
+        export_warning: res.export_warning,
+    })
+}
+
+#[tauri::command]
+pub async fn export_artifact_pdf(
+    state: State<'_, AppState>,
+    artifact_id: String,
+    out_path: String,
+) -> Result<usize, String> {
+    let dest = PathBuf::from(&out_path);
+    core_export_artifact_pdf(&state.pool, &artifact_id, &dest)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn run_chat_turn(
+    state: State<'_, AppState>,
+    history: Vec<ChatMessage>,
+    message: String,
+) -> Result<ChatResponse, String> {
+    let settings = Settings::load(&state.paths).unwrap_or_default();
+    let (seq, cancel) = state.register_cancel("chat");
+    let res = agent_run_chat_turn(&history, &message, &settings, &state.paths, cancel).await;
+    state.clear_cancel("chat", seq);
+    res.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn cancel_run(state: State<'_, AppState>, key: String) -> Result<bool, String> {
+    Ok(state.cancel(&key))
+}
+
+// ---------------------------------------------------------------------------
+// Diagnostics Command
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn run_doctor(state: State<'_, AppState>) -> Result<DoctorReport, String> {
+    let mut checks = Vec::new();
+
+    // 1. SQLite Vault & data_version
+    match data_version(&state.pool).await {
+        Ok(v) => checks.push(DoctorCheck {
+            name: "SQLite Vault".to_string(),
+            ok: true,
+            detail: format!(
+                "Connected (data_version {v}) at {}",
+                state.paths.db_path.display()
+            ),
+        }),
+        Err(e) => checks.push(DoctorCheck {
+            name: "SQLite Vault".to_string(),
+            ok: false,
+            detail: format!("Database query failed: {e}"),
+        }),
+    }
+
+    // 2. Embedded fonts (INV-7, RENDER-4)
+    let fonts = embedded_fonts();
+    let fonts_ok = fonts.iter().all(|f| !f.is_empty());
+    checks.push(DoctorCheck {
+        name: "Embedded Fonts".to_string(),
+        ok: fonts_ok,
+        detail: if fonts_ok {
+            "4 Noto Sans variants embedded (Regular, Bold, Italic, BoldItalic)".to_string()
+        } else {
+            "Missing embedded font bytes".to_string()
+        },
+    });
+
+    // 3. Default Typst template (RENDER-3)
+    match validate_template(DEFAULT_TEMPLATE) {
+        Ok(()) => checks.push(DoctorCheck {
+            name: "Embedded Typst".to_string(),
+            ok: true,
+            detail: "Default template compiles cleanly".to_string(),
+        }),
+        Err(e) => checks.push(DoctorCheck {
+            name: "Embedded Typst".to_string(),
+            ok: false,
+            detail: format!("Default template compile error: {e}"),
+        }),
+    }
+
+    // 4. Configured agent runner(s) (AGENT-1, D-028)
+    let settings = Settings::load(&state.paths).unwrap_or_default();
+
+    let mut claude_runner = ClaudeRunner::new()
+        .with_paths(state.paths.clone())
+        .with_settings(settings.clone());
+    if let Ok(cli_path) = std::env::var("QUIRE_CLAUDE_PATH") {
+        claude_runner = claude_runner.with_cli_path(cli_path);
+    }
+    match claude_runner.check().await {
+        Ok(info) => checks.push(DoctorCheck {
+            name: "Claude CLI".to_string(),
+            ok: true,
+            detail: format!("Found {} ({}) at {}", info.name, info.version, info.path),
+        }),
+        Err(e) => checks.push(DoctorCheck {
+            name: "Claude CLI".to_string(),
+            ok: false,
+            detail: e.to_string(),
+        }),
+    }
+
+    if settings.agent.runner == "agy" || std::env::var("QUIRE_AGY_PATH").is_ok() {
+        let mut agy_runner = AgyRunner::new()
+            .with_paths(state.paths.clone())
+            .with_settings(settings.clone());
+        if let Ok(cli_path) = std::env::var("QUIRE_AGY_PATH") {
+            agy_runner = agy_runner.with_cli_path(cli_path);
+        }
+        match agy_runner.check().await {
+            Ok(info) => checks.push(DoctorCheck {
+                name: "Antigravity CLI (agy)".to_string(),
+                ok: true,
+                detail: format!("Found {} ({}) at {}", info.name, info.version, info.path),
+            }),
+            Err(e) => checks.push(DoctorCheck {
+                name: "Antigravity CLI (agy)".to_string(),
+                ok: false,
+                detail: e.to_string(),
+            }),
+        }
+    }
+
+    let ok = checks.iter().all(|c| c.ok);
+
+    Ok(DoctorReport {
+        ok,
+        data_dir: state.paths.data_dir.display().to_string(),
+        config_dir: state.paths.config_dir.display().to_string(),
+        checks,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Helpers (RENDER-7 PNG Data-URI encoding without extra dependencies)
+// ---------------------------------------------------------------------------
+
+const BASE64_TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// Encode bytes as standard Base64.
+pub fn encode_base64(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+
+        out.push(BASE64_TABLE[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(BASE64_TABLE[((triple >> 12) & 0x3F) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(BASE64_TABLE[((triple >> 6) & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(BASE64_TABLE[(triple & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+/// Format PNG bytes into a base64 Data-URI for rendering in an `<img>` tag (RENDER-7).
+pub fn png_data_uri(png_bytes: &[u8]) -> String {
+    format!("data:image/png;base64,{}", encode_base64(png_bytes))
+}

@@ -1,4 +1,4 @@
-//! Quire application: CLI and Dioxus desktop GUI.
+//! Quire application: CLI and Tauri v2 desktop GUI.
 
 pub mod gui;
 
@@ -157,11 +157,17 @@ enum ArtifactCommands {
 fn main() -> ExitCode {
     let cli = Cli::parse();
 
-    // Launch desktop GUI outside any constrained #[tokio::main] block_on context so
-    // Dioxus runs its event loop inside tokio::task::unconstrained (preventing Tokio
-    // cooperative budget starvation on the main GTK/WebView thread).
+    // ARCH-3, INV-4: Run CLI subcommands and --mcp before any Tauri GUI initialization.
+    // Launch desktop GUI only when invoked with no subcommand and without --mcp.
     if !cli.mcp && cli.command.is_none() {
-        return gui::run_gui();
+        let paths = match QuirePaths::resolve() {
+            Ok(p) => p,
+            Err(err) => {
+                eprintln!("Internal error resolving quire paths: {}", err);
+                return ExitCode::from(2);
+            }
+        };
+        return gui::launch_gui(paths);
     }
 
     let rt = match tokio::runtime::Builder::new_multi_thread()
