@@ -13,6 +13,7 @@ import type {
   FinaliseResult,
   Highlight,
   ImportSummary,
+  InstallMcpResult,
   KitSelectionResult,
   NewApplication,
   NewEntry,
@@ -25,6 +26,8 @@ import type {
   ProfileInput,
   ProfileLink,
   RunnerKind,
+  RunnersStatus,
+  RunnersUsage,
   Selection,
   Settings,
   Skill,
@@ -87,6 +90,8 @@ interface MockStore {
   applications: Application[];
   artifacts: Artifact[];
   settings: Settings;
+  runnersStatus: RunnersStatus;
+  runnersUsage: RunnersUsage;
 }
 
 const INITIAL_SELECTION_OXIDE: Selection = {
@@ -367,6 +372,56 @@ const mockStore: MockStore = {
     export: {
       dir: null,
       filename: "{full_name} - {company} - {role}.pdf",
+    },
+  },
+  runnersStatus: {
+    claude: {
+      runner: "claude",
+      available: true,
+      resolved_path: "/usr/local/bin/claude",
+      version: "2.1.4 (Claude Code)",
+      mcp_installed: false,
+      rate_limited: true,
+      error: "Usage quota reached — resets shortly (browser mock)",
+    },
+    agy: {
+      runner: "agy",
+      available: true,
+      resolved_path: "/usr/local/bin/agy",
+      version: "agy 0.14.2",
+      mcp_installed: true,
+      rate_limited: false,
+      error: null,
+    },
+  },
+  runnersUsage: {
+    claude: {
+      runner: "claude",
+      runs_today: 6,
+      runs_7d: 21,
+      runs_total: 67,
+      cost_today_usd: 0.86,
+      cost_7d_usd: 3.92,
+      cost_total_usd: 12.4,
+      max_budget_usd: 1.0,
+      last_run_at: "2026-12-03T08:40:00Z",
+      last_state: "failed",
+      last_error: "429 rate_limit_error: usage limit reached",
+      is_rate_limited: true,
+    },
+    agy: {
+      runner: "agy",
+      runs_today: 3,
+      runs_7d: 14,
+      runs_total: 42,
+      cost_today_usd: 0.24,
+      cost_7d_usd: 1.48,
+      cost_total_usd: 5.12,
+      max_budget_usd: 1.0,
+      last_run_at: "2026-12-03T09:15:00Z",
+      last_state: "succeeded",
+      last_error: null,
+      is_rate_limited: false,
     },
   },
 };
@@ -994,7 +1049,42 @@ export const api = {
     return callBackend("cancel_run", { key }, () => true);
   },
 
-  // Diagnostics
+  // Diagnostics & Runner Health / Usage
+  async checkRunnersStatus(): Promise<RunnersStatus> {
+    return callBackend("check_runners_status", undefined, () => ({
+      claude: { ...mockStore.runnersStatus.claude },
+      agy: { ...mockStore.runnersStatus.agy },
+    }));
+  },
+
+  async getRunnerUsageStats(): Promise<RunnersUsage> {
+    return callBackend("get_runner_usage_stats", undefined, () => ({
+      claude: {
+        ...mockStore.runnersUsage.claude,
+        max_budget_usd: mockStore.settings.agent.max_budget_usd,
+      },
+      agy: {
+        ...mockStore.runnersUsage.agy,
+        max_budget_usd: mockStore.settings.agent.max_budget_usd,
+      },
+    }));
+  },
+
+  async installMcpForRunner(runner: RunnerKind): Promise<InstallMcpResult> {
+    return callBackend("install_mcp_for_runner", { runner }, () => {
+      mockStore.runnersStatus[runner].mcp_installed = true;
+      const configPath =
+        runner === "claude"
+          ? "~/.claude.json"
+          : "~/.gemini/antigravity/mcp_config.json";
+      return {
+        runner,
+        summary: `Registered Quire MCP server for ${runner === "claude" ? "Claude Code" : "Antigravity (agy)"}`,
+        config_path: configPath,
+      };
+    });
+  },
+
   async runDoctor(): Promise<DoctorReport> {
     return callBackend("run_doctor", undefined, () => ({
       ok: true,

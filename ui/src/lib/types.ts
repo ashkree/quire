@@ -320,3 +320,44 @@ export type CancelRunKey =
   | "select_kit_content"
   | "tweak_kit_selection"
   | "chat";
+
+export interface RunnerHealth {
+  runner: RunnerKind;
+  available: boolean;
+  resolved_path: string | null;
+  version: string | null;
+  mcp_installed: boolean;
+  rate_limited: boolean;
+  error: string | null;
+}
+
+export interface RunnersStatus {
+  claude: RunnerHealth;
+  agy: RunnerHealth;
+}
+
+export interface RunnerUsage {
+  runner: RunnerKind;
+  runs_today: number;
+  runs_7d: number;
+  runs_total: number;
+  cost_today_usd: number;
+  cost_7d_usd: number;
+  cost_total_usd: number;
+  max_budget_usd: number;
+  last_run_at: string | null;
+  last_state: string | null;
+  last_error: string | null;
+  is_rate_limited: boolean;
+}
+
+export interface RunnersUsage {
+  claude: RunnerUsage;
+  agy: RunnerUsage;
+}
+
+export interface InstallMcpResult {
+  runner: string;
+  summary: string;
+  config_path: string | null;
+}
