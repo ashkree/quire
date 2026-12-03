@@ -224,6 +224,52 @@ pub struct FinaliseDto {
     pub export_warning: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct RunnerHealthDto {
+    pub runner: String,
+    pub available: bool,
+    pub resolved_path: Option<String>,
+    pub version: Option<String>,
+    pub mcp_installed: bool,
+    pub rate_limited: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RunnersStatusDto {
+    pub claude: RunnerHealthDto,
+    pub agy: RunnerHealthDto,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RunnerUsageDto {
+    pub runner: String,
+    pub runs_today: u64,
+    pub runs_7d: u64,
+    pub runs_total: u64,
+    pub cost_today_usd: f64,
+    pub cost_7d_usd: f64,
+    pub cost_total_usd: f64,
+    pub max_budget_usd: f64,
+    pub last_run_at: Option<String>,
+    pub last_state: Option<String>,
+    pub last_error: Option<String>,
+    pub is_rate_limited: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RunnersUsageDto {
+    pub claude: RunnerUsageDto,
+    pub agy: RunnerUsageDto,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct InstallMcpResultDto {
+    pub runner: String,
+    pub summary: String,
+    pub config_path: Option<String>,
+}
+
 // ---------------------------------------------------------------------------
 // Vault & Profile Commands
 // ---------------------------------------------------------------------------
@@ -949,6 +995,337 @@ pub async fn run_doctor(state: State<'_, AppState>) -> Result<DoctorReport, Stri
         data_dir: state.paths.data_dir.display().to_string(),
         config_dir: state.paths.config_dir.display().to_string(),
         checks,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Runner Status, Usage & Setup Commands (task #23)
+// ---------------------------------------------------------------------------
+
+const RUNNER_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
+
+struct LatestRunRow {
+    started_at: String,
+    state: String,
+    error: Option<String>,
+    stderr_tail: Option<String>,
+}
+
+fn looks_like_rate_limit(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    const PATTERNS: &[&str] = &[
+        "rate limit",
+        "rate_limit",
+        "ratelimit",
+        "quota",
+        "429",
+        "capacity",
+        "overloaded",
+        "limit reached",
+        "temporarily unavailable",
+    ];
+    PATTERNS.iter().any(|p| lower.contains(p))
+}
+
+fn is_latest_run_rate_limited(state: &str, error: Option<&str>, stderr_tail: Option<&str>) -> bool {
+    if matches!(state, "succeeded" | "running" | "cancelled") {
+        return false;
+    }
+    error.is_some_and(looks_like_rate_limit) || stderr_tail.is_some_and(looks_like_rate_limit)
+}
+
+fn concise_first_line(text: &str) -> Option<String> {
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty())?;
+    if line.len() > 240 {
+        let mut end = 240;
+        while end > 0 && !line.is_char_boundary(end) {
+            end -= 1;
+        }
+        Some(format!("{}...", &line[..end]))
+    } else {
+        Some(line.to_string())
+    }
+}
+
+async fn fetch_latest_run(pool: &SqlitePool, runner: &str) -> Result<Option<LatestRunRow>, String> {
+    let row = sqlx::query_as::<_, (String, String, Option<String>, Option<String>)>(
+        "SELECT started_at, state, error, stderr_tail \
+         FROM agent_runs \
+         WHERE lower(runner) = ? \
+         ORDER BY started_at DESC, id DESC \
+         LIMIT 1",
+    )
+    .bind(runner)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("Failed to query latest run for '{runner}': {e}"))?;
+
+    Ok(
+        row.map(|(started_at, state, error, stderr_tail)| LatestRunRow {
+            started_at,
+            state,
+            error,
+            stderr_tail,
+        }),
+    )
+}
+
+async fn probe_runner_health(
+    pool: &SqlitePool,
+    paths: &QuirePaths,
+    settings: &Settings,
+    runner: &'static str,
+) -> Result<RunnerHealthDto, String> {
+    let mut normalized_settings = settings.clone();
+    if normalized_settings
+        .agent
+        .claude_path
+        .as_deref()
+        .is_some_and(|p| p.trim().is_empty())
+    {
+        normalized_settings.agent.claude_path = None;
+    }
+    if normalized_settings
+        .agent
+        .agy_path
+        .as_deref()
+        .is_some_and(|p| p.trim().is_empty())
+    {
+        normalized_settings.agent.agy_path = None;
+    }
+
+    let paths_owned = paths.clone();
+    let resolve_res = tokio::time::timeout(
+        RUNNER_PROBE_TIMEOUT,
+        tokio::task::spawn_blocking(move || match runner {
+            "agy" => {
+                let mut r = AgyRunner::new()
+                    .with_paths(paths_owned)
+                    .with_settings(normalized_settings);
+                if let Ok(cli_path) = std::env::var("QUIRE_AGY_PATH") {
+                    if !cli_path.trim().is_empty() {
+                        r = r.with_cli_path(cli_path);
+                    }
+                }
+                r.resolve_cli_path()
+            }
+            _ => {
+                let mut r = ClaudeRunner::new()
+                    .with_paths(paths_owned)
+                    .with_settings(normalized_settings);
+                if let Ok(cli_path) = std::env::var("QUIRE_CLAUDE_PATH") {
+                    if !cli_path.trim().is_empty() {
+                        r = r.with_cli_path(cli_path);
+                    }
+                }
+                r.resolve_cli_path()
+            }
+        }),
+    )
+    .await;
+
+    let (mut available, mut resolved_path, mut version, mut error) = (false, None, None, None);
+
+    match resolve_res {
+        Ok(Ok(Ok(cli_path))) => {
+            resolved_path = Some(cli_path.clone());
+            let mut cmd = tokio::process::Command::new(&cli_path);
+            cmd.arg("--version").kill_on_drop(true);
+            match tokio::time::timeout(RUNNER_PROBE_TIMEOUT, cmd.output()).await {
+                Ok(Ok(output)) if output.status.success() => {
+                    available = true;
+                    let stdout = String::from_utf8_lossy(&output.stdout);
+                    let stderr = String::from_utf8_lossy(&output.stderr);
+                    version = concise_first_line(&stdout).or_else(|| concise_first_line(&stderr));
+                }
+                Ok(Ok(output)) => {
+                    let stderr = String::from_utf8_lossy(&output.stderr);
+                    let detail = concise_first_line(&stderr)
+                        .unwrap_or_else(|| format!("exited with {:?}", output.status.code()));
+                    error = Some(format!("'{cli_path} --version' failed: {detail}"));
+                }
+                Ok(Err(e)) => {
+                    error = Some(format!("Failed to execute '{cli_path} --version': {e}"));
+                }
+                Err(_) => {
+                    error = Some(format!(
+                        "Timed out waiting for '{runner} --version' ({}s)",
+                        RUNNER_PROBE_TIMEOUT.as_secs()
+                    ));
+                }
+            }
+        }
+        Ok(Ok(Err(e))) => {
+            error = concise_first_line(&e.to_string()).or_else(|| Some(e.to_string()));
+        }
+        Ok(Err(join_err)) => {
+            error = Some(format!("Runner probe task failed: {join_err}"));
+        }
+        Err(_) => {
+            error = Some(format!(
+                "Timed out locating '{runner}' binary ({}s)",
+                RUNNER_PROBE_TIMEOUT.as_secs()
+            ));
+        }
+    }
+
+    let mcp_installed = crate::is_mcp_installed_for_runner(runner);
+    let latest_run = fetch_latest_run(pool, runner).await?;
+    let rate_limited = latest_run.as_ref().is_some_and(|r| {
+        is_latest_run_rate_limited(&r.state, r.error.as_deref(), r.stderr_tail.as_deref())
+    });
+
+    if error.is_none() && rate_limited {
+        error = latest_run
+            .as_ref()
+            .and_then(|r| r.error.as_deref())
+            .and_then(concise_first_line)
+            .or_else(|| Some("Rate limit or quota reached on latest run".to_string()));
+    }
+
+    Ok(RunnerHealthDto {
+        runner: runner.to_string(),
+        available,
+        resolved_path,
+        version,
+        mcp_installed,
+        rate_limited,
+        error,
+    })
+}
+
+async fn query_runner_usage(
+    pool: &SqlitePool,
+    runner: &'static str,
+    max_budget_usd: f64,
+) -> Result<RunnerUsageDto, String> {
+    let (runs_today, runs_7d, runs_total, cost_today_usd, cost_7d_usd, cost_total_usd) =
+        sqlx::query_as::<_, (i64, i64, i64, f64, f64, f64)>(
+            "SELECT \
+                 COALESCE(SUM(CASE WHEN substr(started_at, 1, 10) = date('now') THEN 1 ELSE 0 END), 0), \
+                 COALESCE(SUM(CASE WHEN julianday(started_at) >= julianday('now', '-7 days') THEN 1 ELSE 0 END), 0), \
+                 COUNT(*), \
+                 COALESCE(SUM(CASE WHEN substr(started_at, 1, 10) = date('now') THEN COALESCE(cost_usd, 0.0) ELSE 0.0 END), 0.0), \
+                 COALESCE(SUM(CASE WHEN julianday(started_at) >= julianday('now', '-7 days') THEN COALESCE(cost_usd, 0.0) ELSE 0.0 END), 0.0), \
+                 COALESCE(SUM(COALESCE(cost_usd, 0.0)), 0.0) \
+             FROM agent_runs \
+             WHERE lower(runner) = ?",
+        )
+        .bind(runner)
+        .fetch_one(pool)
+        .await
+        .map_err(|e| format!("Failed to query runner usage stats for '{runner}': {e}"))?;
+
+    let latest = fetch_latest_run(pool, runner).await?;
+    let is_rate_limited = latest.as_ref().is_some_and(|r| {
+        is_latest_run_rate_limited(&r.state, r.error.as_deref(), r.stderr_tail.as_deref())
+    });
+
+    Ok(RunnerUsageDto {
+        runner: runner.to_string(),
+        runs_today: runs_today.max(0) as u64,
+        runs_7d: runs_7d.max(0) as u64,
+        runs_total: runs_total.max(0) as u64,
+        cost_today_usd,
+        cost_7d_usd,
+        cost_total_usd,
+        max_budget_usd,
+        last_run_at: latest.as_ref().map(|r| r.started_at.clone()),
+        last_state: latest.as_ref().map(|r| r.state.clone()),
+        last_error: latest
+            .as_ref()
+            .and_then(|r| r.error.as_deref())
+            .and_then(concise_first_line),
+        is_rate_limited,
+    })
+}
+
+#[tauri::command]
+pub async fn check_runners_status(state: State<'_, AppState>) -> Result<RunnersStatusDto, String> {
+    let settings = Settings::load(&state.paths).unwrap_or_default();
+    let (claude_res, agy_res) = tokio::join!(
+        probe_runner_health(&state.pool, &state.paths, &settings, "claude"),
+        probe_runner_health(&state.pool, &state.paths, &settings, "agy"),
+    );
+
+    let claude = claude_res?;
+    let agy = agy_res?;
+
+    tracing::debug!(
+        claude_available = claude.available,
+        claude_mcp = claude.mcp_installed,
+        claude_rate_limited = claude.rate_limited,
+        agy_available = agy.available,
+        agy_mcp = agy.mcp_installed,
+        agy_rate_limited = agy.rate_limited,
+        "Checked runner status"
+    );
+
+    Ok(RunnersStatusDto { claude, agy })
+}
+
+#[tauri::command]
+pub async fn get_runner_usage_stats(state: State<'_, AppState>) -> Result<RunnersUsageDto, String> {
+    let max_budget_usd = Settings::load(&state.paths)
+        .unwrap_or_default()
+        .agent
+        .max_budget_usd;
+
+    let (claude_res, agy_res) = tokio::join!(
+        query_runner_usage(&state.pool, "claude", max_budget_usd),
+        query_runner_usage(&state.pool, "agy", max_budget_usd),
+    );
+
+    let claude = claude_res?;
+    let agy = agy_res?;
+
+    tracing::debug!(
+        claude_runs_total = claude.runs_total,
+        agy_runs_total = agy.runs_total,
+        "Fetched runner usage stats"
+    );
+
+    Ok(RunnersUsageDto { claude, agy })
+}
+
+#[tauri::command]
+pub async fn install_mcp_for_runner(runner: String) -> Result<InstallMcpResultDto, String> {
+    let normalized = runner.trim().to_ascii_lowercase();
+    let target_for_task = normalized.clone();
+
+    let (exe_str, results) =
+        tokio::task::spawn_blocking(move || crate::install_mcp_for_target(&target_for_task))
+            .await
+            .map_err(|e| format!("MCP installation task failed: {e}"))?
+            .map_err(|(_code, msg)| msg)?;
+
+    let summary = results
+        .iter()
+        .map(|item| crate::format_install_outcome(&item.outcome, &exe_str))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let config_path = match results.as_slice() {
+        [] => None,
+        [single] => Some(single.path.display().to_string()),
+        many => Some(
+            many.iter()
+                .map(|item| item.path.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", "),
+        ),
+    };
+
+    tracing::info!(
+        runner = %normalized,
+        targets_updated = results.len(),
+        "Installed Quire MCP configuration via GUI"
+    );
+
+    Ok(InstallMcpResultDto {
+        runner: normalized,
+        summary,
+        config_path,
     })
 }
 

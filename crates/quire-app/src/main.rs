@@ -1402,118 +1402,167 @@ pub fn resolve_agy_config_path() -> Result<PathBuf, String> {
     }
 }
 
-fn print_install_outcome(outcome: &InstallMcpOutcome, exe_str: &str) {
+/// Read-only check whether `mcpServers.quire` is registered in `config_path`.
+/// Never creates or modifies files.
+pub(crate) fn is_mcp_installed_at(config_path: &Path) -> bool {
+    if !config_path.exists() {
+        return false;
+    }
+    let Ok(content) = std::fs::read_to_string(config_path) else {
+        return false;
+    };
+    let Ok(root) = serde_json::from_str::<serde_json::Value>(&content) else {
+        return false;
+    };
+    root.get("mcpServers")
+        .and_then(|v| v.as_object())
+        .and_then(|servers| servers.get("quire"))
+        .and_then(|entry| entry.get("command"))
+        .and_then(|cmd| cmd.as_str())
+        .is_some_and(|cmd| !cmd.trim().is_empty())
+}
+
+/// Read-only check whether Quire MCP is registered for `"claude"` or `"agy"`.
+pub(crate) fn is_mcp_installed_for_runner(runner: &str) -> bool {
+    let path_res = match runner {
+        "claude" => resolve_claude_config_path(),
+        "agy" => resolve_agy_config_path(),
+        _ => return false,
+    };
+    path_res.map(|p| is_mcp_installed_at(&p)).unwrap_or(false)
+}
+
+/// Result of registering Quire MCP for a single runner target.
+#[derive(Debug, Clone)]
+pub(crate) struct InstalledMcpTarget {
+    pub path: PathBuf,
+    pub outcome: InstallMcpOutcome,
+}
+
+/// Resolve the current `quire` executable path as a string.
+pub(crate) fn current_quire_exe_string() -> Result<String, String> {
+    let current_exe = std::env::current_exe()
+        .map(|p| p.canonicalize().unwrap_or(p))
+        .map_err(|err| format!("Error resolving current executable path: {err}"))?;
+    Ok(current_exe.to_string_lossy().to_string())
+}
+
+/// Format a human-readable summary for a single MCP installation outcome.
+pub(crate) fn format_install_outcome(outcome: &InstallMcpOutcome, exe_str: &str) -> String {
     match outcome {
-        InstallMcpOutcome::Created { path } => {
-            println!(
-                "Created {} and registered Quire MCP server:\n  command: \"{}\"\n  args: [\"--mcp\"]",
-                path.display(),
-                exe_str
-            );
-        }
-        InstallMcpOutcome::Added { path } => {
-            println!(
-                "Updated {}: added Quire MCP server:\n  command: \"{}\"\n  args: [\"--mcp\"]",
-                path.display(),
-                exe_str
-            );
-        }
+        InstallMcpOutcome::Created { path } => format!(
+            "Created {} and registered Quire MCP server:\n  command: \"{}\"\n  args: [\"--mcp\"]",
+            path.display(),
+            exe_str
+        ),
+        InstallMcpOutcome::Added { path } => format!(
+            "Updated {}: added Quire MCP server:\n  command: \"{}\"\n  args: [\"--mcp\"]",
+            path.display(),
+            exe_str
+        ),
         InstallMcpOutcome::Updated {
             path,
             old_command,
             old_args,
-        } => {
-            println!(
-                "Updated {}: modified Quire MCP server registration:\n  previous command: {:?}, args: {:?}\n  new command: \"{}\", args: [\"--mcp\"]",
-                path.display(),
-                old_command,
-                old_args,
-                exe_str
-            );
-        }
-        InstallMcpOutcome::AlreadyUpToDate { path } => {
-            println!(
-                "Quire MCP server is already up to date in {}:\n  command: \"{}\"\n  args: [\"--mcp\"]",
-                path.display(),
-                exe_str
-            );
-        }
+        } => format!(
+            "Updated {}: modified Quire MCP server registration:\n  previous command: {:?}, args: {:?}\n  new command: \"{}\", args: [\"--mcp\"]",
+            path.display(),
+            old_command,
+            old_args,
+            exe_str
+        ),
+        InstallMcpOutcome::AlreadyUpToDate { path } => format!(
+            "Quire MCP server is already up to date in {}:\n  command: \"{}\"\n  args: [\"--mcp\"]",
+            path.display(),
+            exe_str
+        ),
     }
 }
 
-async fn run_install_mcp(runner: Option<String>) -> ExitCode {
-    let current_exe = match std::env::current_exe() {
-        Ok(p) => match p.canonicalize() {
-            Ok(cp) => cp,
-            Err(_) => p,
-        },
-        Err(err) => {
-            eprintln!("Error resolving current executable path: {}", err);
-            return ExitCode::from(2);
-        }
-    };
-    let exe_str = current_exe.to_string_lossy().to_string();
-
-    let target = runner
-        .as_deref()
-        .unwrap_or("claude")
-        .trim()
-        .to_ascii_lowercase();
-
-    let install_claude = target == "claude" || target == "all";
-    let install_agy = target == "agy" || target == "all";
+/// Shared MCP registration helper used by both `quire install-mcp` CLI and Tauri GUI commands.
+///
+/// Validates `target` is `"claude"`, `"agy"`, or `"all"`.
+pub(crate) fn install_mcp_for_target(
+    target: &str,
+) -> Result<(String, Vec<InstalledMcpTarget>), (u8, String)> {
+    let normalized = target.trim().to_ascii_lowercase();
+    let install_claude = normalized == "claude" || normalized == "all";
+    let install_agy = normalized == "agy" || normalized == "all";
 
     if !install_claude && !install_agy {
-        eprintln!(
-            "Error: unknown runner '{}'. Supported values: claude, agy, all",
-            target
-        );
-        return ExitCode::from(1);
+        return Err((
+            1,
+            format!(
+                "unknown runner '{}'. Supported values: claude, agy, all",
+                normalized
+            ),
+        ));
     }
 
+    let exe_str = current_quire_exe_string().map_err(|e| (2, e))?;
+    let mut results = Vec::new();
+
     if install_claude {
-        let config_path = match resolve_claude_config_path() {
-            Ok(p) => p,
-            Err(err) => {
-                eprintln!("Error resolving Claude configuration path: {}", err);
-                return ExitCode::from(2);
-            }
-        };
-        match install_mcp_to_config(&config_path, &exe_str) {
-            Ok(outcome) => print_install_outcome(&outcome, &exe_str),
-            Err(err) => {
-                eprintln!(
-                    "Error updating Claude configuration '{}': {}",
-                    config_path.display(),
-                    err
-                );
-                return ExitCode::from(1);
-            }
-        }
+        let config_path = resolve_claude_config_path().map_err(|err| {
+            (
+                2,
+                format!("Error resolving Claude configuration path: {err}"),
+            )
+        })?;
+        let outcome = install_mcp_to_config(&config_path, &exe_str).map_err(|err| {
+            (
+                1,
+                format!(
+                    "Error updating Claude configuration '{}': {err}",
+                    config_path.display()
+                ),
+            )
+        })?;
+        results.push(InstalledMcpTarget {
+            path: config_path,
+            outcome,
+        });
     }
 
     if install_agy {
-        let config_path = match resolve_agy_config_path() {
-            Ok(p) => p,
-            Err(err) => {
-                eprintln!("Error resolving AGY configuration path: {}", err);
-                return ExitCode::from(2);
-            }
-        };
-        match install_mcp_to_config(&config_path, &exe_str) {
-            Ok(outcome) => print_install_outcome(&outcome, &exe_str),
-            Err(err) => {
-                eprintln!(
-                    "Error updating AGY configuration '{}': {}",
-                    config_path.display(),
-                    err
-                );
-                return ExitCode::from(1);
-            }
-        }
+        let config_path = resolve_agy_config_path()
+            .map_err(|err| (2, format!("Error resolving AGY configuration path: {err}")))?;
+        let outcome = install_mcp_to_config(&config_path, &exe_str).map_err(|err| {
+            (
+                1,
+                format!(
+                    "Error updating AGY configuration '{}': {err}",
+                    config_path.display()
+                ),
+            )
+        })?;
+        results.push(InstalledMcpTarget {
+            path: config_path,
+            outcome,
+        });
     }
 
-    ExitCode::SUCCESS
+    Ok((exe_str, results))
+}
+
+async fn run_install_mcp(runner: Option<String>) -> ExitCode {
+    let target = runner.as_deref().unwrap_or("claude");
+    match install_mcp_for_target(target) {
+        Ok((exe_str, results)) => {
+            for item in &results {
+                println!("{}", format_install_outcome(&item.outcome, &exe_str));
+            }
+            ExitCode::SUCCESS
+        }
+        Err((code, msg)) => {
+            if msg.starts_with("Error ") {
+                eprintln!("{msg}");
+            } else {
+                eprintln!("Error: {msg}");
+            }
+            ExitCode::from(code)
+        }
+    }
 }
 
 #[cfg(test)]
