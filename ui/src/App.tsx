@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import {
   Briefcase,
   MessageSquare,
@@ -8,15 +9,6 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
-import { Badge } from "@/components/ui/badge";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { Separator } from "@/components/ui/separator";
 import { Toaster } from "@/components/ui/sonner";
 import {
   Tooltip,
@@ -25,75 +17,103 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { api, isTauri } from "@/lib/api";
+import type { ActivityEvent } from "@/lib/cv-helpers";
 import type {
   Application,
   RunnerKind,
+  Settings,
+  Template,
   VaultBundle,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { ApplicationsScreen } from "@/screens/ApplicationsScreen";
+import { ChatScreen } from "@/screens/ChatScreen";
+import {
+  CreateScreen,
+  type CreateResumeTarget,
+  type CreateStep,
+} from "@/screens/CreateScreen";
+import { ProfileScreen } from "@/screens/ProfileScreen";
+import { SettingsScreen } from "@/screens/SettingsScreen";
 
 type TabId = "create" | "profile" | "chat" | "applications" | "settings";
 
 interface NavItem {
   id: TabId;
   label: string;
-  subtitle: string;
   icon: typeof PenLine;
 }
 
 const NAV_ITEMS: readonly NavItem[] = [
-  {
-    id: "create",
-    label: "Create",
-    subtitle: "Draft a tailored CV and outreach email for a target role.",
-    icon: PenLine,
-  },
-  {
-    id: "profile",
-    label: "Profile",
-    subtitle: "Maintain your career vault, highlights, skills, and tags.",
-    icon: User,
-  },
-  {
-    id: "chat",
-    label: "Chat",
-    subtitle: "Conversational career assistant with MCP vault tools.",
-    icon: MessageSquare,
-  },
-  {
-    id: "applications",
-    label: "Applications",
-    subtitle: "Track job applications, statuses, and saved CV artifacts.",
-    icon: Briefcase,
-  },
-  {
-    id: "settings",
-    label: "Settings",
-    subtitle: "Configure agent runners, intake extraction, and PDF export.",
-    icon: SettingsIcon,
-  },
+  { id: "create", label: "Create", icon: PenLine },
+  { id: "profile", label: "Profile", icon: User },
+  { id: "chat", label: "Chat", icon: MessageSquare },
+  { id: "applications", label: "Applications", icon: Briefcase },
+  { id: "settings", label: "Settings", icon: SettingsIcon },
 ] as const;
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>("create");
   const [runner, setRunner] = useState<RunnerKind>("claude");
+  const [settings, setSettings] = useState<Settings | null>(null);
   const [vault, setVault] = useState<VaultBundle | null>(null);
   const [applications, setApplications] = useState<Application[]>([]);
+  const [templates, setTemplates] = useState<Template[]>([]);
+  const [resumeTarget, setResumeTarget] = useState<CreateResumeTarget | null>(
+    null
+  );
+  const [recentChanges, setRecentChanges] = useState<ActivityEvent[]>([]);
+
+  const recordActivity = useCallback(
+    (
+      label: string,
+      detail: string,
+      target: "create" | "profile" | "applications" | "settings"
+    ) => {
+      setRecentChanges((prev) => [
+        {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          label,
+          detail,
+          target,
+          timestamp: new Date().toISOString(),
+        },
+        ...prev.slice(0, 19),
+      ]);
+    },
+    []
+  );
+
+  const refreshVault = useCallback(async () => {
+    const vaultData = await api.getVault();
+    setVault(vaultData);
+  }, []);
+
+  const refreshApplications = useCallback(async () => {
+    const apps = await api.listApplications();
+    setApplications(apps);
+  }, []);
+
+  const refreshAll = useCallback(async () => {
+    const [settingsData, vaultData, apps, tpls] = await Promise.all([
+      api.getSettings(),
+      api.getVault(),
+      api.listApplications(),
+      api.listTemplates(),
+    ]);
+    setSettings(settingsData);
+    setRunner(settingsData.agent.runner);
+    setVault(vaultData);
+    setApplications(apps);
+    setTemplates(tpls);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
 
     async function hydrate() {
       try {
-        const [settings, vaultData, apps] = await Promise.all([
-          api.getSettings(),
-          api.getVault(),
-          api.listApplications(),
-        ]);
-        if (cancelled) return;
-        setRunner(settings.agent.runner);
-        setVault(vaultData);
-        setApplications(apps);
+        await refreshAll();
       } catch (err) {
         if (!cancelled) {
           toast.error(
@@ -107,13 +127,43 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [refreshAll]);
+
+  // ARCH-2: Live DB sync listener when running inside Tauri desktop webview
+  useEffect(() => {
+    if (!isTauri()) return;
+    let active = true;
+    let unlisten: (() => void) | undefined;
+
+    listen("db-changed", () => {
+      if (!active) return;
+      void refreshAll().catch(() => {
+        // Ignore transient background refresh errors
+      });
+    })
+      .then((fn) => {
+        if (!active) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      })
+      .catch(() => {
+        // Ignore if event bridge is unavailable
+      });
+
+    return () => {
+      active = false;
+      if (unlisten) unlisten();
+    };
+  }, [refreshAll]);
 
   async function handleSelectRunner(next: RunnerKind) {
     if (next === runner) return;
     setRunner(next);
     try {
-      await api.setActiveRunner(next);
+      const updated = await api.setActiveRunner(next);
+      setSettings(updated);
       toast.success(
         `Switched active runner to ${next === "claude" ? "Claude" : "agy"}`
       );
@@ -124,8 +174,10 @@ export default function App() {
     }
   }
 
-  const currentNav =
-    NAV_ITEMS.find((item) => item.id === activeTab) ?? NAV_ITEMS[0];
+  function handleOpenInCreate(applicationId: string, step: CreateStep) {
+    setResumeTarget({ applicationId, step, nonce: Date.now() });
+    setActiveTab("create");
+  }
 
   return (
     <TooltipProvider delayDuration={150}>
@@ -198,34 +250,64 @@ export default function App() {
           </div>
         </header>
 
-        {/* Main Parchment Desk Canvas */}
+        {/* Main Parchment Desk Canvas (Wide Supporting Pane max-width: 1440px) */}
         <main className="flex-1 overflow-y-auto px-6 pt-4 pb-10">
           <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-5">
-            <div className="flex items-start justify-between gap-4">
-              <div className="flex flex-col gap-1">
-                <h1 className="font-serif text-[23px] leading-tight font-semibold tracking-[-0.015em] text-foreground">
-                  {currentNav.label}
-                </h1>
-                <p className="text-[13px] text-muted-foreground">
-                  {currentNav.subtitle}
-                </p>
-              </div>
-              <div className="flex items-center gap-2 pt-1">
-                <Badge variant="accent">
-                  Runner: {runner === "claude" ? "Claude" : "agy"}
-                </Badge>
-                <Badge variant="secondary">
-                  {isTauri() ? "Tauri IPC" : "Browser Mock"}
-                </Badge>
-              </div>
-            </div>
+            {activeTab === "create" && (
+              <CreateScreen
+                vault={vault}
+                applications={applications}
+                templates={templates}
+                settings={settings}
+                runner={runner}
+                resumeTarget={resumeTarget}
+                onVaultRefresh={refreshVault}
+                onApplicationsRefresh={refreshApplications}
+                onRecordActivity={recordActivity}
+              />
+            )}
 
-            <TabPlaceholder
-              tab={activeTab}
-              vault={vault}
-              applications={applications}
-              runner={runner}
-            />
+            {activeTab === "profile" && (
+              <ProfileScreen
+                vault={vault}
+                onVaultRefresh={refreshVault}
+                onRecordActivity={recordActivity}
+              />
+            )}
+
+            {activeTab === "chat" && (
+              <ChatScreen
+                vault={vault}
+                applications={applications}
+                runner={runner}
+                recentChanges={recentChanges}
+                onNavigate={(tab) => setActiveTab(tab)}
+                onRefreshAll={refreshAll}
+                onRecordActivity={recordActivity}
+              />
+            )}
+
+            {activeTab === "applications" && (
+              <ApplicationsScreen
+                applications={applications}
+                onApplicationsRefresh={refreshApplications}
+                onOpenInCreate={handleOpenInCreate}
+                onRecordActivity={recordActivity}
+              />
+            )}
+
+            {activeTab === "settings" && (
+              <SettingsScreen
+                settings={settings}
+                runner={runner}
+                onSelectRunner={handleSelectRunner}
+                onSettingsSaved={(next) => {
+                  setSettings(next);
+                  setRunner(next.agent.runner);
+                }}
+                onRecordActivity={recordActivity}
+              />
+            )}
           </div>
         </main>
 
@@ -233,179 +315,4 @@ export default function App() {
       </div>
     </TooltipProvider>
   );
-}
-
-interface TabPlaceholderProps {
-  tab: TabId;
-  vault: VaultBundle | null;
-  applications: Application[];
-  runner: RunnerKind;
-}
-
-function TabPlaceholder({
-  tab,
-  vault,
-  applications,
-  runner,
-}: TabPlaceholderProps) {
-  switch (tab) {
-    case "create":
-      return (
-        <Card>
-          <CardHeader>
-            <CardTitle>Create Application Kit</CardTitle>
-            <CardDescription>
-              3-step guided workflow — extract job details, select verbatim
-              vault highlights, and review your rendered PDF &amp; outreach
-              email.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-4">
-            <div className="grid gap-4 md:grid-cols-3">
-              <div className="rounded-md border border-border bg-secondary/70 p-4">
-                <p className="font-mono text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  Step 1
-                </p>
-                <p className="mt-1 font-serif text-base font-semibold">
-                  Job Intake
-                </p>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Paste a job description or rough note for structured
-                  extraction via {runner === "claude" ? "Claude" : "agy"}.
-                </p>
-              </div>
-              <div className="rounded-md border border-border bg-secondary/70 p-4">
-                <p className="font-mono text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  Step 2
-                </p>
-                <p className="mt-1 font-serif text-base font-semibold">
-                  Curate &amp; Tweak
-                </p>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Review selected verbatim highlights and refine with natural
-                  language instructions before rendering.
-                </p>
-              </div>
-              <div className="rounded-md border border-border bg-secondary/70 p-4">
-                <p className="font-mono text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  Step 3
-                </p>
-                <p className="mt-1 font-serif text-base font-semibold">
-                  Draft Review &amp; Finalise
-                </p>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Inspect the Typst-rendered PDF, copy the outreach email, and
-                  finalise explicitly when ready.
-                </p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      );
-
-    case "profile":
-      return (
-        <Card>
-          <CardHeader>
-            <CardTitle>
-              {vault?.profile?.full_name ?? "Career Profile"}
-            </CardTitle>
-            <CardDescription>
-              {vault?.profile?.headline ??
-                "Manage your profile details, entries, verbatim highlights, skills, and tags."}
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-4">
-            <div className="flex flex-wrap gap-2">
-              <Badge variant="secondary">
-                {vault?.entries.length ?? 0} Entries
-              </Badge>
-              <Badge variant="secondary">
-                {vault?.highlights.length ?? 0} Highlights
-              </Badge>
-              <Badge variant="secondary">
-                {vault?.skills.length ?? 0} Skills
-              </Badge>
-              <Badge variant="secondary">{vault?.tags.length ?? 0} Tags</Badge>
-            </div>
-            <Separator />
-            <p className="text-xs text-muted-foreground">
-              Profile editor sub-tabs (Basic Info &amp; Links, Entries &amp;
-              Highlights, Skills, Tags, Auto-Fill &amp; Import/Export) will be
-              wired here in the next task.
-            </p>
-          </CardContent>
-        </Card>
-      );
-
-    case "chat":
-      return (
-        <Card>
-          <CardHeader>
-            <CardTitle>Career Assistant Chat</CardTitle>
-            <CardDescription>
-              Session-scoped chat powered by{" "}
-              {runner === "claude" ? "Claude" : "agy"} with Quire MCP vault
-              tools attached.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <p className="text-xs text-muted-foreground">
-              Interactive chat composer, message timeline, and New Chat controls
-              will be wired here in the next task.
-            </p>
-          </CardContent>
-        </Card>
-      );
-
-    case "applications":
-      return (
-        <Card>
-          <CardHeader>
-            <CardTitle>Applications Tracker</CardTitle>
-            <CardDescription>
-              {applications.length} tracked job application
-              {applications.length === 1 ? "" : "s"} in the active store.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-3">
-            {applications.map((app) => (
-              <div
-                key={app.id}
-                className="flex items-center justify-between gap-4 rounded-md border border-border bg-secondary/60 px-4 py-3"
-              >
-                <div className="min-w-0">
-                  <p className="truncate font-serif text-sm font-semibold text-foreground">
-                    {app.role}
-                  </p>
-                  <p className="truncate text-xs text-muted-foreground">
-                    {app.company}
-                  </p>
-                </div>
-                <Badge variant="outline">{app.status}</Badge>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-      );
-
-    case "settings":
-      return (
-        <Card>
-          <CardHeader>
-            <CardTitle>Settings &amp; Diagnostics</CardTitle>
-            <CardDescription>
-              Active driver: {runner === "claude" ? "Claude" : "agy"}. Configure
-              CLI paths, timeouts, Jina intake, and PDF export templates.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <p className="text-xs text-muted-foreground">
-              Full settings form and doctor diagnostics panel will be wired here
-              in the next task.
-            </p>
-          </CardContent>
-        </Card>
-      );
-  }
 }
