@@ -116,10 +116,18 @@ export function ChatScreen({
   function handleCancel() {
     activeRequestId.current += 1;
     setIsThinking(false);
+    void api.cancelRun("chat").catch(() => {
+      // Ignore if backend run already completed
+    });
     toast.info("Cancelled pending assistant turn");
   }
 
   function handleNewChat() {
+    if (isThinking) {
+      void api.cancelRun("chat").catch(() => {
+        // Ignore if backend run already completed
+      });
+    }
     activeRequestId.current += 1;
     setIsThinking(false);
     setMessages([]);

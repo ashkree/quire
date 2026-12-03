@@ -292,3 +292,31 @@ export interface VaultBundle {
   skills: Skill[];
   tags: Tag[];
 }
+
+export interface ImportSummary {
+  profile_updated: boolean;
+  links_count: number;
+  tags_count: number;
+  skills_count: number;
+  entries_count: number;
+  highlights_count: number;
+}
+
+export interface PreviewResult {
+  page_previews: string[];
+  page_count: number;
+  warnings: Warning[];
+}
+
+export interface FinaliseResult {
+  artifact: Artifact;
+  exported_path: string | null;
+  export_warning: string | null;
+}
+
+export type CancelRunKey =
+  | "autofill"
+  | "extract_application"
+  | "select_kit_content"
+  | "tweak_kit_selection"
+  | "chat";

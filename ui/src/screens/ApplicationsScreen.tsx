@@ -163,19 +163,13 @@ export function ApplicationsScreen({
     }
     setIsFetchingUrl(true);
     try {
-      const extracted = await api.extractApplication(
-        `Job posting URL: ${trimmed}`
-      );
-      if (extracted.company && !newCompany.trim()) {
-        setNewCompany(extracted.company);
+      const text = await api.fetchJobUrl(trimmed);
+      if (text.trim()) {
+        setNewJd(text.trim());
+        toast.success("Fetched job description from URL");
+      } else {
+        toast.warning("URL fetched but returned no readable text");
       }
-      if (extracted.role && !newRole.trim()) {
-        setNewRole(extracted.role);
-      }
-      if (extracted.jd_text) {
-        setNewJd(extracted.jd_text);
-      }
-      toast.success("Fetched posting preview");
     } catch (err) {
       toast.error(
         err instanceof Error ? err.message : "Could not fetch posting URL"

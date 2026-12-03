@@ -10,8 +10,10 @@ import {
   Loader2,
   Plus,
   Sparkles,
+  Square,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -41,7 +43,6 @@ import { api } from "@/lib/api";
 import {
   formatMonthRange,
   isSafeHref,
-  serializeVaultToToml,
 } from "@/lib/cv-helpers";
 import type { Entry, EntryKind, Highlight, VaultBundle } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -138,11 +139,6 @@ export function ProfileScreen({
         .filter((h) => !h.archived_at)
         .sort((a, b) => a.sort_order - b.sort_order),
     [vault?.highlights]
-  );
-
-  const tomlExportPreview = useMemo(
-    () => (vault ? serializeVaultToToml(vault) : ""),
-    [vault]
   );
 
   async function handleSaveBasicInfo() {
@@ -260,20 +256,9 @@ export function ProfileScreen({
 
   async function handleArchiveEntry(entry: Entry) {
     try {
-      await api.upsertEntry({
-        id: entry.id,
-        kind: entry.kind,
-        title: entry.title,
-        organisation: entry.organisation,
-        location: entry.location,
-        url: entry.url,
-        description: entry.description,
-        start_month: entry.start_month,
-        end_month: entry.end_month,
-        sort_order: entry.sort_order,
-        archived_at: new Date().toISOString(),
-      });
+      await api.archiveEntry(entry.id);
       await onVaultRefresh();
+      onRecordActivity("Archived entry", entry.title, "profile");
       toast.success(`Archived "${entry.title}"`);
     } catch (err) {
       toast.error(
@@ -335,13 +320,7 @@ export function ProfileScreen({
 
   async function handleArchiveHighlight(hl: Highlight) {
     try {
-      await api.upsertHighlight({
-        id: hl.id,
-        entry_id: hl.entry_id,
-        body: hl.body,
-        sort_order: hl.sort_order,
-        archived_at: new Date().toISOString(),
-      });
+      await api.archiveHighlight(hl.id);
       await onVaultRefresh();
       toast.success("Highlight archived");
     } catch (err) {
@@ -374,6 +353,18 @@ export function ProfileScreen({
     }
   }
 
+  async function handleDeleteSkill(id: string, name: string) {
+    try {
+      await api.deleteSkill(id);
+      await onVaultRefresh();
+      toast.success(`Removed skill "${name}"`);
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to remove skill"
+      );
+    }
+  }
+
   async function handleAddTag() {
     if (!tagLabel.trim()) {
       toast.error("Tag label is required.");
@@ -397,6 +388,16 @@ export function ProfileScreen({
     }
   }
 
+  async function handleDeleteTag(id: string, slug: string) {
+    try {
+      await api.deleteTag(id);
+      await onVaultRefresh();
+      toast.success(`Removed tag #${slug}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to remove tag");
+    }
+  }
+
   async function handleAutofillFromPaste() {
     const raw = resumePaste.trim();
     if (!raw) {
@@ -405,50 +406,21 @@ export function ProfileScreen({
     }
     setIsAutofilling(true);
     try {
-      // Extract bullet lines and save them cleanly into the active vault
-      const lines = raw
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter(Boolean);
-      const bulletLines = lines
-        .filter((l) => /^[-*•]\s+/.test(l))
-        .map((l) => l.replace(/^[-*•]\s+/, "").trim())
-        .filter((l) => l.length >= 12);
-
-      let targetEntryId = activeEntries[0]?.id;
-      if (!targetEntryId) {
-        const createdEntry = await api.upsertEntry({
-          kind: "experience",
-          title: lines[0]?.slice(0, 64) || "Imported Experience",
-          organisation: null,
-        });
-        targetEntryId = createdEntry.id;
-      }
-
-      let addedCount = 0;
-      for (const body of bulletLines.slice(0, 6)) {
-        await api.upsertHighlight({ entry_id: targetEntryId, body });
-        addedCount += 1;
-      }
-
-      if (addedCount === 0 && lines.length > 0) {
-        await api.upsertHighlight({
-          entry_id: targetEntryId,
-          body: lines[0],
-        });
-        addedCount = 1;
-      }
-
+      const summary = await api.autofillProfile(raw);
       setResumePaste("");
       await onVaultRefresh();
-      onRecordActivity(
-        "Auto-filled profile",
-        `Added ${addedCount} highlight${addedCount === 1 ? "" : "s"}`,
-        "profile"
-      );
-      toast.success(
-        `Auto-fill added ${addedCount} highlight${addedCount === 1 ? "" : "s"} to your vault`
-      );
+      const parts = [
+        summary.entries_count > 0 ? `${summary.entries_count} entries` : null,
+        summary.highlights_count > 0
+          ? `${summary.highlights_count} highlights`
+          : null,
+        summary.skills_count > 0 ? `${summary.skills_count} skills` : null,
+        summary.tags_count > 0 ? `${summary.tags_count} tags` : null,
+      ].filter(Boolean);
+      const detail =
+        parts.length > 0 ? parts.join(", ") : "vault updated from resume text";
+      onRecordActivity("Auto-filled profile", detail, "profile");
+      toast.success(`Auto-fill complete (${detail})`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Auto-fill failed");
     } finally {
@@ -456,24 +428,44 @@ export function ProfileScreen({
     }
   }
 
+  async function handleCancelAutofill() {
+    try {
+      await api.cancelRun("autofill");
+    } catch {
+      // Ignore cancel errors if run already finished
+    }
+    setIsAutofilling(false);
+    toast.info("Cancelled auto-fill run");
+  }
+
   async function handleCopyToml() {
     try {
-      await navigator.clipboard.writeText(tomlExportPreview);
+      const toml = await api.exportVaultToml();
+      await navigator.clipboard.writeText(toml);
       toast.success("Copied vault TOML to clipboard");
-    } catch {
-      toast.error("Could not copy TOML");
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Could not export or copy TOML"
+      );
     }
   }
 
-  function handleDownloadToml() {
-    const blob = new Blob([tomlExportPreview], { type: "text/plain;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "quire-vault.toml";
-    a.click();
-    URL.revokeObjectURL(url);
-    toast.success("Downloaded quire-vault.toml");
+  async function handleDownloadToml() {
+    try {
+      const toml = await api.exportVaultToml();
+      const blob = new Blob([toml], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "quire-vault.toml";
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.success("Downloaded quire-vault.toml");
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to export vault TOML"
+      );
+    }
   }
 
   async function handleImportToml() {
@@ -484,24 +476,20 @@ export function ProfileScreen({
     }
     setIsImportingToml(true);
     try {
-      const skillMatches = Array.from(
-        raw.matchAll(/\[\[skills\]\][\s\S]*?name\s*=\s*"([^"]+)"/g)
-      );
-      const tagMatches = Array.from(
-        raw.matchAll(
-          /\[\[tags\]\][\s\S]*?slug\s*=\s*"([^"]+)"[\s\S]*?label\s*=\s*"([^"]+)"/g
-        )
-      );
-      for (const m of skillMatches) {
-        await api.upsertSkill({ name: m[1] });
-      }
-      for (const m of tagMatches) {
-        await api.upsertTag({ slug: m[1], label: m[2] });
-      }
+      const summary = await api.importVaultToml(raw);
       await onVaultRefresh();
       setTomlImportText("");
+      const parts = [
+        summary.profile_updated ? "profile" : null,
+        summary.entries_count > 0 ? `${summary.entries_count} entries` : null,
+        summary.highlights_count > 0
+          ? `${summary.highlights_count} highlights`
+          : null,
+        summary.skills_count > 0 ? `${summary.skills_count} skills` : null,
+        summary.tags_count > 0 ? `${summary.tags_count} tags` : null,
+      ].filter(Boolean);
       toast.success(
-        `Imported TOML (${skillMatches.length} skills, ${tagMatches.length} tags)`
+        `Imported TOML${parts.length > 0 ? ` (${parts.join(", ")})` : ""}`
       );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "TOML import failed");
@@ -942,14 +930,26 @@ export function ProfileScreen({
                     <Badge
                       key={skill.id}
                       variant="secondary"
-                      className="px-3 py-1 text-xs normal-case"
+                      className="gap-1.5 px-3 py-1 text-xs normal-case"
                     >
-                      {skill.name}
-                      {skill.category ? (
-                        <span className="ml-1 font-normal text-muted-foreground">
-                          · {skill.category}
-                        </span>
-                      ) : null}
+                      <span>
+                        {skill.name}
+                        {skill.category ? (
+                          <span className="ml-1 font-normal text-muted-foreground">
+                            · {skill.category}
+                          </span>
+                        ) : null}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={`Remove skill ${skill.name}`}
+                        onClick={() =>
+                          void handleDeleteSkill(skill.id, skill.name)
+                        }
+                        className="rounded-full p-0.5 text-muted-foreground transition-colors hover:text-destructive cursor-pointer"
+                      >
+                        <X className="size-3" />
+                      </button>
                     </Badge>
                   ))}
                 </div>
@@ -991,8 +991,18 @@ export function ProfileScreen({
               <CardContent className="flex flex-col gap-4">
                 <div className="flex flex-wrap gap-2">
                   {(vault?.tags ?? []).map((tag) => (
-                    <Badge key={tag.id} variant="accent">
-                      #{tag.slug} · {tag.label}
+                    <Badge key={tag.id} variant="accent" className="gap-1.5">
+                      <span>
+                        #{tag.slug} · {tag.label}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={`Remove tag ${tag.slug}`}
+                        onClick={() => void handleDeleteTag(tag.id, tag.slug)}
+                        className="rounded-full p-0.5 text-[var(--accent-text)]/70 transition-colors hover:text-destructive cursor-pointer"
+                      >
+                        <X className="size-3" />
+                      </button>
                     </Badge>
                   ))}
                 </div>
@@ -1039,7 +1049,18 @@ export function ProfileScreen({
                   onChange={(e) => setResumePaste(e.target.value)}
                 />
               </CardContent>
-              <CardFooter className="justify-end border-t border-border/70 pt-4">
+              <CardFooter className="justify-end gap-2 border-t border-border/70 pt-4">
+                {isAutofilling && (
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    onClick={() => void handleCancelAutofill()}
+                  >
+                    <Square className="size-3.5" />
+                    Cancel
+                  </Button>
+                )}
                 <Button
                   disabled={isAutofilling || !resumePaste.trim()}
                   onClick={() => void handleAutofillFromPaste()}
@@ -1074,7 +1095,7 @@ export function ProfileScreen({
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={handleDownloadToml}
+                    onClick={() => void handleDownloadToml()}
                   >
                     <Download className="size-3.5" />
                     Download .toml

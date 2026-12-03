@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowDown,
@@ -15,6 +15,7 @@ import {
   Mail,
   Plus,
   Sparkles,
+  Square,
   Wand2,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -54,6 +55,7 @@ import {
 import type {
   Application,
   Artifact,
+  CancelRunKey,
   RunnerKind,
   Selection,
   Settings,
@@ -78,8 +80,10 @@ interface CreateScreenProps {
   settings: Settings | null;
   runner: RunnerKind;
   resumeTarget: CreateResumeTarget | null;
+  onResumeConsumed?: () => void;
   onVaultRefresh: () => Promise<void>;
   onApplicationsRefresh: () => Promise<void>;
+  onTemplatesRefresh?: () => Promise<void>;
   onRecordActivity: (
     label: string,
     detail: string,
@@ -106,8 +110,10 @@ export function CreateScreen({
   settings,
   runner,
   resumeTarget,
+  onResumeConsumed,
   onVaultRefresh,
   onApplicationsRefresh,
+  onTemplatesRefresh,
   onRecordActivity,
 }: CreateScreenProps) {
   const [subview, setSubview] = useState<"kit" | "templates">("kit");
@@ -147,10 +153,18 @@ export function CreateScreen({
       ""
   );
   const [previewPngs, setPreviewPngs] = useState<string[]>([]);
+  const [isRenderingPreview, setIsRenderingPreview] = useState(false);
+  const [activeArtifactId, setActiveArtifactId] = useState<string | null>(null);
+  const [draftDirty, setDraftDirty] = useState(true);
   const [isFinalising, setIsFinalising] = useState(false);
   const [finalisedFilename, setFinalisedFilename] = useState<string | null>(
     null
   );
+
+  // Cancellation sequence guards for in-flight AI runs
+  const extractSeqRef = useRef(0);
+  const selectSeqRef = useRef(0);
+  const tweakSeqRef = useRef(0);
 
   // Templates editor subview state
   const [editingTemplateId, setEditingTemplateId] = useState<string>(
@@ -161,6 +175,9 @@ export function CreateScreen({
   );
   const [templateDraftPageTarget, setTemplateDraftPageTarget] =
     useState<number>(() => initialTemplates[0]?.page_target ?? 1);
+  const [isSavingTemplate, setIsSavingTemplate] = useState(false);
+  const [isSettingDefaultTemplate, setIsSettingDefaultTemplate] =
+    useState(false);
 
   useEffect(() => {
     setLocalTemplates(initialTemplates);
@@ -180,6 +197,7 @@ export function CreateScreen({
   useEffect(() => {
     if (!resumeTarget) return;
     void loadExistingApplication(resumeTarget.applicationId, resumeTarget.step);
+    onResumeConsumed?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resumeTarget?.nonce]);
 
@@ -258,10 +276,26 @@ export function CreateScreen({
         if (latest.template_id) {
           setSelectedTemplateId(latest.template_id);
         }
-        setStep(targetStep ?? 3);
+        setActiveArtifactId(latest.id);
+        setDraftDirty(false);
+        const resolvedStep = targetStep ?? 3;
+        setStep(resolvedStep);
+        if (resolvedStep === 3) {
+          setIsRenderingPreview(true);
+          try {
+            const pages = await api.renderArtifactPreview(latest.id);
+            setPreviewPngs(pages);
+          } catch {
+            setPreviewPngs([]);
+          } finally {
+            setIsRenderingPreview(false);
+          }
+        }
       } else {
         setSelection(buildDefaultSelection(vault, app.company, app.role));
         setWarnings([]);
+        setActiveArtifactId(null);
+        setDraftDirty(true);
         setStep(targetStep ?? 2);
       }
       toast.success(`Loaded ${app.company} — ${app.role}`);
@@ -274,6 +308,8 @@ export function CreateScreen({
 
   function resetToFreshKit() {
     setActiveAppId(null);
+    setActiveArtifactId(null);
+    setDraftDirty(true);
     setCompany("");
     setRole("");
     setSourceUrl("");
@@ -286,6 +322,25 @@ export function CreateScreen({
     setStep(1);
   }
 
+  async function handleCancelAiRun(key: CancelRunKey) {
+    if (key === "extract_application") {
+      extractSeqRef.current += 1;
+      setIsExtracting(false);
+    } else if (key === "select_kit_content") {
+      selectSeqRef.current += 1;
+      setIsSelecting(false);
+    } else if (key === "tweak_kit_selection") {
+      tweakSeqRef.current += 1;
+      setIsTweaking(false);
+    }
+    try {
+      await api.cancelRun(key);
+    } catch {
+      // Ignore if backend run already completed
+    }
+    toast.info("Cancelled AI run");
+  }
+
   async function handleFetchUrl() {
     const trimmed = sourceUrl.trim();
     if (!trimmed) {
@@ -294,11 +349,13 @@ export function CreateScreen({
     }
     setIsFetchingUrl(true);
     try {
-      const extracted = await api.extractApplication(`Job posting URL: ${trimmed}`);
-      if (extracted.company && !company.trim()) setCompany(extracted.company);
-      if (extracted.role && !role.trim()) setRole(extracted.role);
-      if (extracted.jd_text) setJdText(extracted.jd_text);
-      toast.success("Fetched job posting details");
+      const text = await api.fetchJobUrl(trimmed);
+      if (text.trim()) {
+        setJdText(text.trim());
+        toast.success("Fetched job description from URL");
+      } else {
+        toast.warning("URL fetched but returned no readable text");
+      }
     } catch (err) {
       toast.error(
         err instanceof Error ? err.message : "Could not fetch job posting URL"
@@ -314,9 +371,11 @@ export function CreateScreen({
       toast.error("Paste a rough note or role description first.");
       return;
     }
+    const seq = ++extractSeqRef.current;
     setIsExtracting(true);
     try {
       const extracted = await api.extractApplication(raw);
+      if (extractSeqRef.current !== seq) return;
       setCompany(extracted.company);
       setRole(extracted.role);
       if (extracted.source_url) setSourceUrl(extracted.source_url);
@@ -324,11 +383,14 @@ export function CreateScreen({
       setAiNote("");
       toast.success(`Filled details using ${runnerLabel}`);
     } catch (err) {
+      if (extractSeqRef.current !== seq) return;
       toast.error(
         err instanceof Error ? err.message : "AI extraction failed"
       );
     } finally {
-      setIsExtracting(false);
+      if (extractSeqRef.current === seq) {
+        setIsExtracting(false);
+      }
     }
   }
 
@@ -337,6 +399,7 @@ export function CreateScreen({
       toast.error("Company and Role are required to continue.");
       return;
     }
+    const seq = ++selectSeqRef.current;
     setIsSelecting(true);
     try {
       let appId = activeAppId;
@@ -348,6 +411,7 @@ export function CreateScreen({
           jd_text: jdText.trim() || `${role.trim()} at ${company.trim()}`,
           status: "drafted",
         });
+        if (selectSeqRef.current !== seq) return;
         appId = created.id;
         setActiveAppId(created.id);
         await onApplicationsRefresh();
@@ -359,17 +423,30 @@ export function CreateScreen({
       }
 
       const result = await api.selectKitContent(appId);
+      if (selectSeqRef.current !== seq) return;
       setSelection(result.selection);
       setWarnings(result.warnings ?? []);
+      setActiveArtifactId(null);
+      setDraftDirty(true);
+      setFinalisedFilename(null);
       setStep(2);
       toast.success(`Prepared content draft with ${result.runner_name}`);
     } catch (err) {
+      if (selectSeqRef.current !== seq) return;
       toast.error(
         err instanceof Error ? err.message : "Failed to select kit content"
       );
     } finally {
-      setIsSelecting(false);
+      if (selectSeqRef.current === seq) {
+        setIsSelecting(false);
+      }
     }
+  }
+
+  function updateSelection(updater: (prev: Selection) => Selection) {
+    setDraftDirty(true);
+    setFinalisedFilename(null);
+    setSelection(updater);
   }
 
   // Step 2 selection manipulation helpers
@@ -378,7 +455,7 @@ export function CreateScreen({
   }
 
   function toggleEntry(entryId: string, checked: boolean) {
-    setSelection((prev) => {
+    updateSelection((prev) => {
       if (checked) {
         if (prev.entries.some((e) => e.entry_id === entryId)) return prev;
         const defaultHighlights = activeHighlights
@@ -400,7 +477,7 @@ export function CreateScreen({
   }
 
   function moveSelectedEntry(entryId: string, direction: -1 | 1) {
-    setSelection((prev) => {
+    updateSelection((prev) => {
       const idx = prev.entries.findIndex((e) => e.entry_id === entryId);
       if (idx === -1) return prev;
       const nextIdx = idx + direction;
@@ -417,7 +494,7 @@ export function CreateScreen({
     highlightId: string,
     checked: boolean
   ) {
-    setSelection((prev) => {
+    updateSelection((prev) => {
       const existing = prev.entries.find((e) => e.entry_id === entryId);
       if (!existing && checked) {
         return {
@@ -446,7 +523,7 @@ export function CreateScreen({
     highlightId: string,
     direction: -1 | 1
   ) {
-    setSelection((prev) => ({
+    updateSelection((prev) => ({
       ...prev,
       entries: prev.entries.map((e) => {
         if (e.entry_id !== entryId) return e;
@@ -463,7 +540,7 @@ export function CreateScreen({
   }
 
   function toggleSkill(skillId: string) {
-    setSelection((prev) => {
+    updateSelection((prev) => {
       const has = prev.skill_ids.includes(skillId);
       return {
         ...prev,
@@ -512,45 +589,59 @@ export function CreateScreen({
       toast.error("Describe how you'd like AI to adjust this selection.");
       return;
     }
+    const seq = ++tweakSeqRef.current;
     setIsTweaking(true);
     try {
       const appId = activeAppId ?? "draft-kit";
       const result = await api.tweakKitSelection(appId, selection, instruction);
+      if (tweakSeqRef.current !== seq) return;
       setSelection(result.selection);
+      setDraftDirty(true);
       setWarnings(result.warnings ?? []);
       setTweakPrompt("");
       toast.success(`Adjusted selection via ${result.runner_name}`);
     } catch (err) {
+      if (tweakSeqRef.current !== seq) return;
       toast.error(
         err instanceof Error ? err.message : "Failed to tweak selection"
       );
     } finally {
-      setIsTweaking(false);
+      if (tweakSeqRef.current === seq) {
+        setIsTweaking(false);
+      }
     }
   }
 
-  function handleApproveAndPreview() {
-    const selectedHighlightCount = selection.entries.reduce(
-      (sum, e) => sum + e.highlight_ids.length,
-      0
-    );
-    const nextWarnings: Warning[] = [];
-    if (selectedHighlightCount === 0) {
-      nextWarnings.push({
-        code: "NO_HIGHLIGHTS",
-        message: "No experience highlights are selected yet.",
-      });
-    } else if (
-      (activeTemplate?.page_target ?? 1) === 1 &&
-      selectedHighlightCount > 7
-    ) {
-      nextWarnings.push({
-        code: "PAGE_DENSITY",
-        message: `${selectedHighlightCount} highlights selected on a 1-page template; consider trimming to avoid page overflow.`,
-      });
+  async function renderPreviewForTemplate(templateId: string | null) {
+    setIsRenderingPreview(true);
+    try {
+      const result = await api.previewSelection(selection, templateId);
+      setPreviewPngs(result.page_previews);
+      setWarnings(result.warnings ?? []);
+      return true;
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to render CV preview"
+      );
+      return false;
+    } finally {
+      setIsRenderingPreview(false);
     }
-    setWarnings(nextWarnings);
+  }
+
+  async function handleApproveAndPreview() {
     setStep(3);
+    await renderPreviewForTemplate(selectedTemplateId || null);
+  }
+
+  async function handleSwitchStep3Template(nextTemplateId: string) {
+    setSelectedTemplateId(nextTemplateId);
+    setDraftDirty(true);
+    setFinalisedFilename(null);
+    const ok = await renderPreviewForTemplate(nextTemplateId);
+    if (ok) {
+      toast.success("Re-rendered preview with selected template");
+    }
   }
 
   async function handleCopyText(label: string, text: string) {
@@ -565,23 +656,55 @@ export function CreateScreen({
   async function handleFinaliseExport() {
     setIsFinalising(true);
     try {
-      const filename = formatExportFilename(
+      let appId = activeAppId;
+      if (!appId) {
+        const created = await api.createApplication({
+          company: company.trim() || "Untitled Company",
+          role: role.trim() || "Untitled Role",
+          source_url: sourceUrl.trim() || null,
+          jd_text:
+            jdText.trim() ||
+            `${role.trim() || "Role"} at ${company.trim() || "Company"}`,
+          status: "drafted",
+        });
+        appId = created.id;
+        setActiveAppId(created.id);
+      }
+
+      let artifactId = activeArtifactId;
+      if (!artifactId || draftDirty) {
+        const draft = await api.saveDraft(
+          appId,
+          selection,
+          selectedTemplateId || null
+        );
+        artifactId = draft.id;
+        setActiveArtifactId(draft.id);
+        setDraftDirty(false);
+      }
+
+      const finalRes = await api.finaliseArtifact(artifactId);
+      await api.updateApplicationStatus(appId, "sent");
+      await onApplicationsRefresh();
+
+      const fallbackFilename = formatExportFilename(
         settings?.export.filename ?? "{full_name} - {company} - {role}.pdf",
         vault?.profile ?? null,
         company,
         role
       );
-      if (activeAppId) {
-        await api.updateApplicationStatus(activeAppId, "sent");
-        await onApplicationsRefresh();
+      const displayPath = finalRes.exported_path || fallbackFilename;
+      setFinalisedFilename(displayPath);
+
+      if (finalRes.export_warning) {
+        toast.warning(finalRes.export_warning);
       }
-      setFinalisedFilename(filename);
       onRecordActivity(
         "Finalised & exported CV",
-        filename,
+        displayPath,
         "applications"
       );
-      toast.success(`Finalised & exported: ${filename}`);
+      toast.success(`Finalised & exported: ${displayPath}`);
     } catch (err) {
       toast.error(
         err instanceof Error ? err.message : "Failed to finalise artifact"
@@ -598,28 +721,46 @@ export function CreateScreen({
     setTemplateDraftPageTarget(tpl.page_target);
   }
 
-  function handleSaveTemplateLocal() {
-    setLocalTemplates((prev) =>
-      prev.map((t) =>
-        t.id === editingTemplateId
-          ? {
-              ...t,
-              typst_source: templateDraftSource,
-              page_target: templateDraftPageTarget,
-              updated_at: new Date().toISOString(),
-            }
-          : t
-      )
-    );
-    toast.success("Template updated");
+  async function handleSaveTemplate() {
+    if (!editingTemplateId) return;
+    setIsSavingTemplate(true);
+    try {
+      const updated = await api.saveTemplate(
+        editingTemplateId,
+        templateDraftSource,
+        templateDraftPageTarget
+      );
+      setLocalTemplates((prev) =>
+        prev.map((t) => (t.id === updated.id ? updated : t))
+      );
+      await onTemplatesRefresh?.();
+      toast.success(`Saved template "${updated.name}"`);
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to save template"
+      );
+    } finally {
+      setIsSavingTemplate(false);
+    }
   }
 
-  function handleSetDefaultTemplate(id: string) {
-    setLocalTemplates((prev) =>
-      prev.map((t) => ({ ...t, is_default: t.id === id }))
-    );
-    setSelectedTemplateId(id);
-    toast.success("Default template updated");
+  async function handleSetDefaultTemplate(id: string) {
+    setIsSettingDefaultTemplate(true);
+    try {
+      await api.setDefaultTemplate(id);
+      setLocalTemplates((prev) =>
+        prev.map((t) => ({ ...t, is_default: t.id === id }))
+      );
+      setSelectedTemplateId(id);
+      await onTemplatesRefresh?.();
+      toast.success("Default template updated");
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to set default template"
+      );
+    } finally {
+      setIsSettingDefaultTemplate(false);
+    }
   }
 
   // Order entries in Step 2: selected entries first in selection order, then unselected entries
@@ -731,8 +872,12 @@ export function CreateScreen({
                 <Button
                   variant="secondary"
                   size="sm"
-                  onClick={() => handleSetDefaultTemplate(editingTemplate.id)}
+                  disabled={isSettingDefaultTemplate}
+                  onClick={() => void handleSetDefaultTemplate(editingTemplate.id)}
                 >
+                  {isSettingDefaultTemplate && (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  )}
                   Set as Default
                 </Button>
               )}
@@ -768,7 +913,15 @@ export function CreateScreen({
               </div>
             </CardContent>
             <CardFooter className="justify-end gap-2 border-t border-border/70 pt-4">
-              <Button onClick={handleSaveTemplateLocal}>Save Template</Button>
+              <Button
+                disabled={isSavingTemplate || !editingTemplateId}
+                onClick={() => void handleSaveTemplate()}
+              >
+                {isSavingTemplate && (
+                  <Loader2 className="size-4 animate-spin" />
+                )}
+                Save Template
+              </Button>
             </CardFooter>
           </Card>
         </div>
@@ -977,20 +1130,30 @@ export function CreateScreen({
                     placeholder="Or describe the role / paste a rough note…"
                     className="h-8 flex-1 bg-card text-xs"
                   />
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    disabled={isExtracting || !aiNote.trim()}
-                    onClick={() => void handleAiFillDetails()}
-                  >
-                    {isExtracting ? (
-                      <Loader2 className="size-3.5 animate-spin" />
-                    ) : (
+                  {isExtracting ? (
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      size="sm"
+                      onClick={() =>
+                        void handleCancelAiRun("extract_application")
+                      }
+                    >
+                      <Square className="size-3.5" />
+                      Cancel
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      disabled={!aiNote.trim()}
+                      onClick={() => void handleAiFillDetails()}
+                    >
                       <Wand2 className="size-3.5" />
-                    )}
-                    Fill Details
-                  </Button>
+                      Fill Details
+                    </Button>
+                  )}
                 </div>
                 <div className="mt-2.5 flex flex-wrap gap-1.5">
                   {AI_STEP1_EXAMPLES.map((chip) => (
@@ -1011,16 +1174,31 @@ export function CreateScreen({
               <span className="text-xs text-muted-foreground">
                 Next: curate verbatim highlights &amp; outreach email.
               </span>
-              <Button
-                disabled={isSelecting || !company.trim() || !role.trim()}
-                onClick={() => void handleContinueToContent()}
-              >
-                {isSelecting ? (
-                  <Loader2 className="size-4 animate-spin" />
-                ) : null}
-                Continue to Content
-                <ArrowRight className="size-4" />
-              </Button>
+              <div className="flex items-center gap-2">
+                {isSelecting && (
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    onClick={() =>
+                      void handleCancelAiRun("select_kit_content")
+                    }
+                  >
+                    <Square className="size-3.5" />
+                    Cancel
+                  </Button>
+                )}
+                <Button
+                  disabled={isSelecting || !company.trim() || !role.trim()}
+                  onClick={() => void handleContinueToContent()}
+                >
+                  {isSelecting ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : null}
+                  Continue to Content
+                  <ArrowRight className="size-4" />
+                </Button>
+              </div>
             </CardFooter>
           </Card>
 
@@ -1144,7 +1322,7 @@ export function CreateScreen({
                   rows={3}
                   value={selection.summary}
                   onChange={(e) =>
-                    setSelection((prev) => ({
+                    updateSelection((prev) => ({
                       ...prev,
                       summary: e.target.value,
                     }))
@@ -1441,7 +1619,7 @@ export function CreateScreen({
                     id="kit-email-subject"
                     value={selection.email.subject}
                     onChange={(e) =>
-                      setSelection((prev) => ({
+                      updateSelection((prev) => ({
                         ...prev,
                         email: { ...prev.email, subject: e.target.value },
                       }))
@@ -1460,7 +1638,7 @@ export function CreateScreen({
                     rows={6}
                     value={selection.email.body}
                     onChange={(e) =>
-                      setSelection((prev) => ({
+                      updateSelection((prev) => ({
                         ...prev,
                         email: { ...prev.email, body: e.target.value },
                       }))
@@ -1488,20 +1666,30 @@ export function CreateScreen({
                     placeholder="Ask AI to adjust this selection… (e.g. emphasize Rust storage & tighten email)"
                     className="h-8 flex-1 bg-card text-xs"
                   />
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    disabled={isTweaking || !tweakPrompt.trim()}
-                    onClick={() => void handleTweakSelection()}
-                  >
-                    {isTweaking ? (
-                      <Loader2 className="size-3.5 animate-spin" />
-                    ) : (
+                  {isTweaking ? (
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      size="sm"
+                      onClick={() =>
+                        void handleCancelAiRun("tweak_kit_selection")
+                      }
+                    >
+                      <Square className="size-3.5" />
+                      Cancel
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      disabled={!tweakPrompt.trim()}
+                      onClick={() => void handleTweakSelection()}
+                    >
                       <Wand2 className="size-3.5" />
-                    )}
-                    Adjust
-                  </Button>
+                      Adjust
+                    </Button>
+                  )}
                 </div>
               </div>
             </CardContent>
@@ -1511,7 +1699,13 @@ export function CreateScreen({
                 <ArrowLeft className="size-4" />
                 Back to Details
               </Button>
-              <Button onClick={handleApproveAndPreview}>
+              <Button
+                disabled={isRenderingPreview}
+                onClick={() => void handleApproveAndPreview()}
+              >
+                {isRenderingPreview && (
+                  <Loader2 className="size-4 animate-spin" />
+                )}
                 Approve &amp; Preview
                 <ArrowRight className="size-4" />
               </Button>
@@ -1562,10 +1756,8 @@ export function CreateScreen({
                 </Label>
                 <Select
                   value={selectedTemplateId}
-                  onValueChange={(id) => {
-                    setSelectedTemplateId(id);
-                    toast.success("Re-rendered preview with selected template");
-                  }}
+                  disabled={isRenderingPreview}
+                  onValueChange={(id) => void handleSwitchStep3Template(id)}
                 >
                   <SelectTrigger
                     id="step3-template"
@@ -1584,7 +1776,12 @@ export function CreateScreen({
               </div>
             </CardHeader>
             <CardContent>
-              {previewPngs.length > 0 ? (
+              {isRenderingPreview ? (
+                <div className="flex min-h-[360px] flex-col items-center justify-center gap-2 rounded-md border border-border bg-secondary/40 text-xs text-muted-foreground">
+                  <Loader2 className="size-5 animate-spin" />
+                  <span>Rendering Typst preview…</span>
+                </div>
+              ) : previewPngs.length > 0 ? (
                 <div className="flex flex-col gap-4">
                   {previewPngs.map((src, idx) => (
                     <img

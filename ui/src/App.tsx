@@ -94,6 +94,11 @@ export default function App() {
     setApplications(apps);
   }, []);
 
+  const refreshTemplates = useCallback(async () => {
+    const tpls = await api.listTemplates();
+    setTemplates(tpls);
+  }, []);
+
   const refreshAll = useCallback(async () => {
     const [settingsData, vaultData, apps, tpls] = await Promise.all([
       api.getSettings(),
@@ -160,6 +165,7 @@ export default function App() {
 
   async function handleSelectRunner(next: RunnerKind) {
     if (next === runner) return;
+    const prev = runner;
     setRunner(next);
     try {
       const updated = await api.setActiveRunner(next);
@@ -168,6 +174,7 @@ export default function App() {
         `Switched active runner to ${next === "claude" ? "Claude" : "agy"}`
       );
     } catch (err) {
+      setRunner(prev);
       toast.error(
         err instanceof Error ? err.message : "Failed to switch runner"
       );
@@ -253,7 +260,7 @@ export default function App() {
         {/* Main Parchment Desk Canvas (Wide Supporting Pane max-width: 1440px) */}
         <main className="flex-1 overflow-y-auto px-6 pt-4 pb-10">
           <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-5">
-            {activeTab === "create" && (
+            <div className={activeTab === "create" ? "block" : "hidden"}>
               <CreateScreen
                 vault={vault}
                 applications={applications}
@@ -261,11 +268,13 @@ export default function App() {
                 settings={settings}
                 runner={runner}
                 resumeTarget={resumeTarget}
+                onResumeConsumed={() => setResumeTarget(null)}
                 onVaultRefresh={refreshVault}
                 onApplicationsRefresh={refreshApplications}
+                onTemplatesRefresh={refreshTemplates}
                 onRecordActivity={recordActivity}
               />
-            )}
+            </div>
 
             {activeTab === "profile" && (
               <ProfileScreen
@@ -275,7 +284,7 @@ export default function App() {
               />
             )}
 
-            {activeTab === "chat" && (
+            <div className={activeTab === "chat" ? "block" : "hidden"}>
               <ChatScreen
                 vault={vault}
                 applications={applications}
@@ -285,7 +294,7 @@ export default function App() {
                 onRefreshAll={refreshAll}
                 onRecordActivity={recordActivity}
               />
-            )}
+            </div>
 
             {activeTab === "applications" && (
               <ApplicationsScreen

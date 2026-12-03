@@ -1,14 +1,18 @@
 import { invoke } from "@tauri-apps/api/core";
+import { formatExportFilename, serializeVaultToToml } from "./cv-helpers";
 import type {
   Application,
   ApplicationStatus,
   Artifact,
+  CancelRunKey,
   ChatMessage,
   ChatResponse,
   DoctorReport,
   Entry,
   ExtractedApplication,
+  FinaliseResult,
   Highlight,
+  ImportSummary,
   KitSelectionResult,
   NewApplication,
   NewEntry,
@@ -16,6 +20,7 @@ import type {
   NewProfileLink,
   NewSkill,
   NewTag,
+  PreviewResult,
   Profile,
   ProfileInput,
   ProfileLink,
@@ -26,6 +31,7 @@ import type {
   Tag,
   Template,
   VaultBundle,
+  Warning,
 } from "./types";
 
 /**
@@ -462,6 +468,17 @@ export const api = {
     });
   },
 
+  async archiveEntry(id: string): Promise<void> {
+    return callBackend("archive_entry", { id }, () => {
+      const entry = mockStore.entries.find((e) => e.id === id);
+      if (entry) {
+        const now = nowIso();
+        entry.archived_at = now;
+        entry.updated_at = now;
+      }
+    });
+  },
+
   async upsertHighlight(input: NewHighlight): Promise<Highlight> {
     return callBackend("upsert_highlight", { input }, () => {
       const now = nowIso();
@@ -491,6 +508,17 @@ export const api = {
     });
   },
 
+  async archiveHighlight(id: string): Promise<void> {
+    return callBackend("archive_highlight", { id }, () => {
+      const hl = mockStore.highlights.find((h) => h.id === id);
+      if (hl) {
+        const now = nowIso();
+        hl.archived_at = now;
+        hl.updated_at = now;
+      }
+    });
+  },
+
   async upsertSkill(input: NewSkill): Promise<Skill> {
     return callBackend("upsert_skill", { input }, () => {
       const existing = input.id
@@ -513,6 +541,12 @@ export const api = {
     });
   },
 
+  async deleteSkill(id: string): Promise<void> {
+    return callBackend("delete_skill", { id }, () => {
+      mockStore.skills = mockStore.skills.filter((s) => s.id !== id);
+    });
+  },
+
   async upsertTag(input: NewTag): Promise<Tag> {
     return callBackend("upsert_tag", { input }, () => {
       const slug = normalizeSlug(input.slug || input.label);
@@ -531,6 +565,130 @@ export const api = {
       };
       mockStore.tags.push(created);
       return { ...created };
+    });
+  },
+
+  async deleteTag(id: string): Promise<void> {
+    return callBackend("delete_tag", { id }, () => {
+      mockStore.tags = mockStore.tags.filter((t) => t.id !== id);
+    });
+  },
+
+  async importVaultToml(tomlStr: string): Promise<ImportSummary> {
+    return callBackend("import_vault_toml", { tomlStr }, () => {
+      const skillMatches = Array.from(
+        tomlStr.matchAll(/\[\[skills\]\][\s\S]*?name\s*=\s*"([^"]+)"/g)
+      );
+      const tagMatches = Array.from(
+        tomlStr.matchAll(
+          /\[\[tags\]\][\s\S]*?slug\s*=\s*"([^"]+)"[\s\S]*?label\s*=\s*"([^"]+)"/g
+        )
+      );
+      for (const m of skillMatches) {
+        const name = m[1].trim();
+        if (name && !mockStore.skills.some((s) => s.name === name)) {
+          mockStore.skills.push({
+            id: mockId("sk"),
+            name,
+            category: null,
+            sort_order: mockStore.skills.length,
+          });
+        }
+      }
+      for (const m of tagMatches) {
+        const slug = normalizeSlug(m[1] || m[2]);
+        const label = m[2].trim();
+        const existing = mockStore.tags.find((t) => t.slug === slug);
+        if (existing) {
+          existing.label = label;
+        } else if (slug) {
+          mockStore.tags.push({ id: mockId("tg"), slug, label });
+        }
+      }
+      return {
+        profile_updated: false,
+        links_count: 0,
+        tags_count: tagMatches.length,
+        skills_count: skillMatches.length,
+        entries_count: 0,
+        highlights_count: 0,
+      };
+    });
+  },
+
+  async exportVaultToml(): Promise<string> {
+    return callBackend("export_vault_toml", undefined, () =>
+      serializeVaultToToml({
+        profile: { ...mockStore.profile },
+        links: mockStore.links.map((l) => ({ ...l })),
+        entries: mockStore.entries.map((e) => ({ ...e })),
+        highlights: mockStore.highlights.map((h) => ({ ...h })),
+        skills: mockStore.skills.map((s) => ({ ...s })),
+        tags: mockStore.tags.map((t) => ({ ...t })),
+      })
+    );
+  },
+
+  async autofillProfile(resumeText: string): Promise<ImportSummary> {
+    return callBackend("autofill_profile", { resumeText }, () => {
+      const now = nowIso();
+      const lines = resumeText
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      const bulletLines = lines
+        .filter((l) => /^[-*•]\s+/.test(l))
+        .map((l) => l.replace(/^[-*•]\s+/, "").trim())
+        .filter((l) => l.length >= 12);
+
+      let entriesCount = 0;
+      let targetEntry = mockStore.entries.find((e) => !e.archived_at);
+      if (!targetEntry) {
+        targetEntry = {
+          id: mockId("ent"),
+          kind: "experience",
+          title: lines[0]?.slice(0, 64) || "Imported Experience",
+          organisation: null,
+          location: null,
+          url: null,
+          description: null,
+          start_month: null,
+          end_month: null,
+          sort_order: mockStore.entries.length,
+          archived_at: null,
+          updated_at: now,
+        };
+        mockStore.entries.push(targetEntry);
+        entriesCount = 1;
+      }
+
+      const toAdd =
+        bulletLines.length > 0
+          ? bulletLines.slice(0, 6)
+          : lines.length > 0
+            ? [lines[0]]
+            : [];
+      for (const body of toAdd) {
+        mockStore.highlights.push({
+          id: mockId("hl"),
+          entry_id: targetEntry.id,
+          body,
+          sort_order: mockStore.highlights.filter(
+            (h) => h.entry_id === targetEntry!.id
+          ).length,
+          archived_at: null,
+          updated_at: now,
+        });
+      }
+
+      return {
+        profile_updated: false,
+        links_count: 0,
+        tags_count: 0,
+        skills_count: 0,
+        entries_count: entriesCount,
+        highlights_count: toAdd.length,
+      };
     });
   },
 
@@ -575,6 +733,13 @@ export const api = {
     });
   },
 
+  async fetchJobUrl(url: string): Promise<string> {
+    return callBackend("fetch_job_url", { url }, () => {
+      const cleaned = url.trim();
+      return `Fetched posting content from ${cleaned}\n\nRole overview: Design and build reliable Rust systems, deterministic local-first storage, and developer tooling.\nRequirements: Strong experience with Rust, SQLite internals, distributed systems, and automated testing.`;
+    });
+  },
+
   async listArtifacts(applicationId?: string): Promise<Artifact[]> {
     return callBackend("list_artifacts", { applicationId }, () =>
       mockStore.artifacts
@@ -588,6 +753,32 @@ export const api = {
     return callBackend("list_templates", undefined, () =>
       mockStore.templates.map((t) => ({ ...t }))
     );
+  },
+
+  async saveTemplate(
+    id: string,
+    typstSource: string,
+    pageTarget: number
+  ): Promise<Template> {
+    return callBackend("save_template", { id, typstSource, pageTarget }, () => {
+      const tpl = mockStore.templates.find((t) => t.id === id);
+      if (!tpl) {
+        throw new Error(`Template '${id}' not found`);
+      }
+      tpl.typst_source = typstSource;
+      tpl.page_target = pageTarget;
+      tpl.updated_at = nowIso();
+      return { ...tpl };
+    });
+  },
+
+  async setDefaultTemplate(id: string): Promise<void> {
+    return callBackend("set_default_template", { id }, () => {
+      mockStore.templates = mockStore.templates.map((t) => ({
+        ...t,
+        is_default: t.id === id,
+      }));
+    });
   },
 
   // Settings & Driver Switcher
@@ -670,6 +861,137 @@ export const api = {
       reply: `Mock ${mockStore.settings.agent.runner} reply (${history.length + 1} messages in session): received "${message.trim()}". Connect via Tauri desktop to execute live MCP vault tools.`,
       runner_name: mockStore.settings.agent.runner,
     }));
+  },
+
+  async previewSelection(
+    selection: Selection,
+    templateId?: string | null
+  ): Promise<PreviewResult> {
+    return callBackend(
+      "preview_selection",
+      { selection, templateId: templateId ?? null },
+      () => {
+        const tpl =
+          (templateId
+            ? mockStore.templates.find((t) => t.id === templateId)
+            : mockStore.templates.find((t) => t.is_default)) ??
+          mockStore.templates[0];
+        const pageTarget = tpl?.page_target ?? 1;
+        const selectedHighlights = selection.entries.reduce(
+          (sum, e) => sum + e.highlight_ids.length,
+          0
+        );
+        const warnings: Warning[] = [];
+        if (selectedHighlights === 0) {
+          warnings.push({
+            code: "NO_HIGHLIGHTS",
+            message: "No experience highlights are selected yet.",
+          });
+        } else if (pageTarget === 1 && selectedHighlights > 7) {
+          warnings.push({
+            code: "PAGE_DENSITY",
+            message: `${selectedHighlights} highlights selected on a 1-page template; consider trimming to avoid page overflow.`,
+          });
+        }
+        return {
+          page_previews: [],
+          page_count: pageTarget,
+          warnings,
+        };
+      }
+    );
+  },
+
+  async saveDraft(
+    applicationId: string,
+    selection: Selection,
+    templateId?: string | null
+  ): Promise<Artifact> {
+    return callBackend(
+      "save_draft",
+      { applicationId, selection, templateId: templateId ?? null },
+      () => {
+        const now = nowIso();
+        const existingVersions = mockStore.artifacts
+          .filter((a) => a.application_id === applicationId)
+          .map((a) => a.version);
+        const nextVersion =
+          existingVersions.length > 0 ? Math.max(...existingVersions) + 1 : 1;
+        const tpl =
+          (templateId
+            ? mockStore.templates.find((t) => t.id === templateId)
+            : mockStore.templates.find((t) => t.is_default)) ??
+          mockStore.templates[0];
+        const created: Artifact = {
+          id: mockId("art"),
+          application_id: applicationId,
+          version: nextVersion,
+          state: "draft",
+          selection_json: JSON.stringify(selection),
+          resolved_json: JSON.stringify({ profile: mockStore.profile.full_name }),
+          template_id: tpl?.id ?? null,
+          template_source: tpl?.typst_source ?? "",
+          template_sha256: "mock-tpl-sha256",
+          typst_version: "0.15.1",
+          quire_version: "0.1.0",
+          pdf_sha256: mockId("sha256"),
+          page_count: tpl?.page_target ?? 1,
+          warnings_json: "[]",
+          email_subject: selection.email.subject,
+          email_body: selection.email.body,
+          created_by: mockStore.settings.agent.runner,
+          run_id: null,
+          created_at: now,
+          finalised_at: null,
+        };
+        mockStore.artifacts.unshift(created);
+        return { ...created };
+      }
+    );
+  },
+
+  async renderArtifactPreview(artifactId: string): Promise<string[]> {
+    return callBackend("render_artifact_preview", { artifactId }, () => []);
+  },
+
+  async finaliseArtifact(artifactId: string): Promise<FinaliseResult> {
+    return callBackend("finalise_artifact", { artifactId }, () => {
+      const art = mockStore.artifacts.find((a) => a.id === artifactId);
+      if (!art) {
+        throw new Error(`Artifact '${artifactId}' not found`);
+      }
+      art.state = "final";
+      art.finalised_at = nowIso();
+      const app = mockStore.applications.find(
+        (a) => a.id === art.application_id
+      );
+      const filename = formatExportFilename(
+        mockStore.settings.export.filename,
+        mockStore.profile,
+        app?.company ?? "Company",
+        app?.role ?? "Role"
+      );
+      const exportDir = mockStore.settings.export.dir || "~/Documents/Quire";
+      return {
+        artifact: { ...art },
+        exported_path: `${exportDir.replace(/\/$/, "")}/${filename}`,
+        export_warning: null,
+      };
+    });
+  },
+
+  async exportArtifactPdf(artifactId: string, outPath: string): Promise<number> {
+    return callBackend("export_artifact_pdf", { artifactId, outPath }, () => {
+      const art = mockStore.artifacts.find((a) => a.id === artifactId);
+      if (!art) {
+        throw new Error(`Artifact '${artifactId}' not found`);
+      }
+      return 42180;
+    });
+  },
+
+  async cancelRun(key: CancelRunKey): Promise<boolean> {
+    return callBackend("cancel_run", { key }, () => true);
   },
 
   // Diagnostics
