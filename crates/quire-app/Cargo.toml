@@ -10,6 +10,10 @@ authors.workspace = true
 name = "quire"
 path = "src/main.rs"
 
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
 [dependencies]
 quire-core = { workspace = true }
 quire-mcp = { workspace = true }

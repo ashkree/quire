@@ -7,12 +7,14 @@ arch=('x86_64')
 url="https://github.com/mave/quire"
 license=('MIT' 'Apache-2.0')
 depends=('webkit2gtk-4.1' 'gtk3')
-makedepends=('cargo' 'rust')
+makedepends=('cargo' 'rust' 'nodejs' 'pnpm')
 options=('!debug')
 source=()
 sha256sums=()
 
 build() {
+    pnpm --dir ui install --frozen-lockfile
+    pnpm --dir ui build
     export SQLX_OFFLINE=true
     cargo build --release --locked -p quire-app
 }
