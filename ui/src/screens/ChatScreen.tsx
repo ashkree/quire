@@ -1,11 +1,14 @@
 import { useRef, useState } from "react";
 import {
   ArrowUpRight,
+  FileText,
   Loader2,
   MessageSquarePlus,
+  Paperclip,
   Send,
   Sparkles,
   Square,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -22,6 +25,11 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
 import type { ActivityEvent } from "@/lib/cv-helpers";
 import type {
@@ -46,6 +54,65 @@ interface ChatScreenProps {
   ) => void;
 }
 
+interface AttachedFile {
+  id: string;
+  name: string;
+  content: string;
+  charCount: number;
+  truncated: boolean;
+}
+
+interface DisplayChatAttachment {
+  id: string;
+  name: string;
+  charCount: number;
+  truncated: boolean;
+}
+
+interface DisplayChatMessage {
+  role: ChatMessage["role"];
+  displayContent: string;
+  apiContent: string;
+  timestamp: string;
+  attachments?: DisplayChatAttachment[];
+}
+
+const ACCEPTED_EXTENSIONS = [".pdf", ".txt", ".md", ".toml", ".json", ".csv"] as const;
+const ACCEPTED_FILE_INPUT = ACCEPTED_EXTENSIONS.join(",");
+const MAX_ATTACHMENTS = 3;
+const MAX_TOTAL_ATTACHMENT_CHARS = 50_000;
+const MAX_PDF_FILE_BYTES = 15 * 1024 * 1024;
+const MAX_TEXT_FILE_BYTES = 2 * 1024 * 1024;
+const DEFAULT_ATTACHMENT_PROMPT =
+  "Please review the attached file(s) and help update my career profile or applications.";
+const TRUNCATION_NOTICE = "\n\n[Truncated to fit 50,000 character attachment limit]";
+
+function getFileExtension(filename: string): string {
+  const dot = filename.lastIndexOf(".");
+  return dot >= 0 ? filename.slice(dot).toLowerCase() : "";
+}
+
+function formatCharCount(count: number): string {
+  if (count >= 1000) {
+    return `${(count / 1000).toFixed(1)}k chars`;
+  }
+  return `${count} chars`;
+}
+
+function formatOutgoingMessage(
+  prompt: string,
+  attachments: AttachedFile[]
+): string {
+  if (attachments.length === 0) {
+    return prompt;
+  }
+  const blocks = attachments.map((file) => {
+    const safeName = file.name.replace(/"/g, "'");
+    return `<attached_file name="${safeName}">\n${file.content}\n</attached_file>`;
+  });
+  return `${prompt}\n\n${blocks.join("\n\n")}`;
+}
+
 const STARTER_PROMPTS = [
   "Summarize my strongest Rust & storage highlights for Oxide Computer.",
   "Which vault entries are missing measurable impact numbers?",
@@ -62,43 +129,228 @@ export function ChatScreen({
   onRefreshAll,
   onRecordActivity,
 }: ChatScreenProps) {
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messages, setMessages] = useState<DisplayChatMessage[]>([]);
   const [draft, setDraft] = useState("");
+  const [attachments, setAttachments] = useState<AttachedFile[]>([]);
+  const [isReadingFiles, setIsReadingFiles] = useState(false);
+  const [isDragOver, setIsDragOver] = useState(false);
   const [isThinking, setIsThinking] = useState(false);
   const activeRequestId = useRef(0);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const dragDepthRef = useRef(0);
 
   const runnerLabel = runner === "claude" ? "Claude" : "agy";
 
-  async function handleSend(promptOverride?: string) {
-    const content = (promptOverride ?? draft).trim();
-    if (!content || isThinking) return;
+  async function handleFilesSelected(files: File[]) {
+    if (files.length === 0 || isThinking) return;
 
-    const userMsg: ChatMessage = {
+    const remainingSlots = MAX_ATTACHMENTS - attachments.length;
+    if (remainingSlots <= 0) {
+      toast.error(`You can attach up to ${MAX_ATTACHMENTS} files per message.`);
+      return;
+    }
+
+    const toProcess = files.slice(0, remainingSlots);
+    if (files.length > remainingSlots) {
+      toast.warning(
+        `Only the first ${remainingSlots} file${remainingSlots === 1 ? "" : "s"} were added (max ${MAX_ATTACHMENTS} per message).`
+      );
+    }
+
+    let usedChars = attachments.reduce((sum, a) => sum + a.charCount, 0);
+    const added: AttachedFile[] = [];
+
+    setIsReadingFiles(true);
+    try {
+      for (const file of toProcess) {
+        const ext = getFileExtension(file.name);
+        if (
+          !ACCEPTED_EXTENSIONS.includes(
+            ext as (typeof ACCEPTED_EXTENSIONS)[number]
+          )
+        ) {
+          toast.error(
+            `Unsupported file "${file.name}". Allowed: ${ACCEPTED_EXTENSIONS.join(", ")}`
+          );
+          continue;
+        }
+
+        const remainingChars = MAX_TOTAL_ATTACHMENT_CHARS - usedChars;
+        if (remainingChars <= 0) {
+          toast.error(
+            `Attachment limit reached (${MAX_TOTAL_ATTACHMENT_CHARS.toLocaleString()} chars max). Remove a file to attach "${file.name}".`
+          );
+          break;
+        }
+
+        const maxBytes = ext === ".pdf" ? MAX_PDF_FILE_BYTES : MAX_TEXT_FILE_BYTES;
+        if (file.size > maxBytes) {
+          const limitMb = Math.round(maxBytes / (1024 * 1024));
+          toast.error(
+            `"${file.name}" exceeds the ${limitMb} MB size limit.`
+          );
+          continue;
+        }
+
+        try {
+          let extractedText = "";
+          if (ext === ".pdf") {
+            const buf = await file.arrayBuffer();
+            const bytes = Array.from(new Uint8Array(buf));
+            extractedText = await api.extractPdfText(bytes);
+          } else {
+            extractedText = await file.text();
+          }
+
+          const trimmed = extractedText.trim();
+          if (!trimmed) {
+            toast.error(`"${file.name}" appears to have no readable text.`);
+            continue;
+          }
+
+          let finalContent = trimmed;
+          let truncated = false;
+          if (finalContent.length > remainingChars) {
+            const sliceLen = Math.max(
+              0,
+              remainingChars - TRUNCATION_NOTICE.length
+            );
+            finalContent =
+              sliceLen > 0
+                ? `${finalContent.slice(0, sliceLen)}${TRUNCATION_NOTICE}`
+                : finalContent.slice(0, remainingChars);
+            truncated = true;
+            toast.warning(
+              `"${file.name}" was trimmed to stay within the 50k character limit.`
+            );
+          }
+
+          const charCount = finalContent.length;
+          usedChars += charCount;
+          added.push({
+            id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+            name: file.name,
+            content: finalContent,
+            charCount,
+            truncated,
+          });
+        } catch (err) {
+          toast.error(
+            err instanceof Error
+              ? `Could not read "${file.name}": ${err.message}`
+              : `Could not read "${file.name}".`
+          );
+        }
+      }
+
+      if (added.length > 0) {
+        setAttachments((prev) => [...prev, ...added].slice(0, MAX_ATTACHMENTS));
+      }
+    } finally {
+      setIsReadingFiles(false);
+    }
+  }
+
+  function handleRemoveAttachment(id: string) {
+    setAttachments((prev) => prev.filter((item) => item.id !== id));
+  }
+
+  function handleDragEnter(e: React.DragEvent<HTMLDivElement>) {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current += 1;
+    if (e.dataTransfer.types.includes("Files")) {
+      setIsDragOver(true);
+    }
+  }
+
+  function handleDragOver(e: React.DragEvent<HTMLDivElement>) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.dataTransfer.types.includes("Files")) {
+      e.dataTransfer.dropEffect = "copy";
+      if (!isDragOver) setIsDragOver(true);
+    }
+  }
+
+  function handleDragLeave(e: React.DragEvent<HTMLDivElement>) {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setIsDragOver(false);
+    }
+  }
+
+  function handleDrop(e: React.DragEvent<HTMLDivElement>) {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current = 0;
+    setIsDragOver(false);
+    const droppedFiles = Array.from(e.dataTransfer.files ?? []);
+    if (droppedFiles.length > 0) {
+      void handleFilesSelected(droppedFiles);
+    }
+  }
+
+  async function handleSend(promptOverride?: string) {
+    if (isThinking || isReadingFiles) return;
+
+    const stagedAttachments = promptOverride ? [] : attachments;
+    const rawText = (promptOverride ?? draft).trim();
+    if (!rawText && stagedAttachments.length === 0) return;
+
+    const displayPrompt = rawText || DEFAULT_ATTACHMENT_PROMPT;
+    const outgoingPrompt = formatOutgoingMessage(
+      displayPrompt,
+      stagedAttachments
+    );
+    const historyForApi: ChatMessage[] = messages.map((m) => ({
+      role: m.role,
+      content: m.apiContent,
+      timestamp: m.timestamp,
+    }));
+
+    const userMsg: DisplayChatMessage = {
       role: "user",
-      content,
+      displayContent: displayPrompt,
+      apiContent: outgoingPrompt,
       timestamp: new Date().toISOString(),
+      attachments:
+        stagedAttachments.length > 0
+          ? stagedAttachments.map(({ id, name, charCount, truncated }) => ({
+              id,
+              name,
+              charCount,
+              truncated,
+            }))
+          : undefined,
     };
-    const nextHistory = [...messages, userMsg];
-    setMessages(nextHistory);
-    if (!promptOverride) setDraft("");
+
+    setMessages((prev) => [...prev, userMsg]);
+    if (!promptOverride) {
+      setDraft("");
+      setAttachments([]);
+    }
     setIsThinking(true);
 
     const requestId = ++activeRequestId.current;
     try {
-      const response = await api.runChatTurn(messages, content);
+      const response = await api.runChatTurn(historyForApi, outgoingPrompt);
       if (activeRequestId.current !== requestId) {
         return; // Cancelled by user
       }
-      const assistantMsg: ChatMessage = {
+      const assistantMsg: DisplayChatMessage = {
         role: "assistant",
-        content: response.reply,
+        displayContent: response.reply,
+        apiContent: response.reply,
         timestamp: new Date().toISOString(),
       };
       setMessages((prev) => [...prev, assistantMsg]);
       await onRefreshAll();
       onRecordActivity(
         `Chat turn (${response.runner_name})`,
-        content.slice(0, 56),
+        displayPrompt.slice(0, 56),
         "profile"
       );
     } catch (err) {
@@ -132,6 +384,10 @@ export function ChatScreen({
     setIsThinking(false);
     setMessages([]);
     setDraft("");
+    setAttachments([]);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
     toast.success("Started a new chat session");
   }
 
@@ -141,6 +397,8 @@ export function ChatScreen({
   const activeHighlightsCount = (vault?.highlights ?? []).filter(
     (h) => !h.archived_at
   ).length;
+  const canSend =
+    !isThinking && !isReadingFiles && (Boolean(draft.trim()) || attachments.length > 0);
 
   return (
     <div className="flex flex-col gap-5">
@@ -168,14 +426,24 @@ export function ChatScreen({
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,64%)_minmax(0,36%)] items-start">
         {/* Left Pane: Multi-turn Chat Thread + Composer */}
-        <Card className="flex flex-col">
+        <Card
+          className={cn(
+            "flex flex-col transition-colors",
+            isDragOver &&
+              "border-[var(--accent)] bg-[var(--accent-soft)]/25 ring-2 ring-ring/45"
+          )}
+          onDragEnter={handleDragEnter}
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
+        >
           <CardHeader className="border-b border-border/70 pb-4">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <CardTitle>Assistant Thread</CardTitle>
                 <CardDescription>
-                  Ask questions, brainstorm vault updates, or draft outreach
-                  angles.
+                  Ask questions, attach a resume or job posting, or draft
+                  outreach angles.
                 </CardDescription>
               </div>
               <Badge variant="secondary">
@@ -193,8 +461,9 @@ export function ChatScreen({
                       What should we work on?
                     </p>
                     <p className="text-xs text-muted-foreground">
-                      Start from a prompt below or ask {runnerLabel} anything
-                      about your career vault and tracked applications.
+                      Start from a prompt below, drop a resume or job posting
+                      here, or ask {runnerLabel} anything about your career
+                      vault.
                     </p>
                   </div>
                   <div className="grid w-full max-w-xl grid-cols-1 gap-2 sm:grid-cols-2">
@@ -233,7 +502,30 @@ export function ChatScreen({
                               : "border border-border bg-secondary/80 text-foreground"
                           )}
                         >
-                          {msg.content}
+                          {msg.attachments && msg.attachments.length > 0 && (
+                            <div className="mb-2 flex flex-wrap gap-1.5">
+                              {msg.attachments.map((file) => (
+                                <span
+                                  key={file.id}
+                                  className={cn(
+                                    "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10.5px]",
+                                    isUser
+                                      ? "border-primary-foreground/25 bg-primary-foreground/10 text-primary-foreground"
+                                      : "border-border bg-card text-foreground"
+                                  )}
+                                >
+                                  <FileText className="size-3 shrink-0" />
+                                  <span className="max-w-[160px] truncate">
+                                    {file.name}
+                                  </span>
+                                  <span className="opacity-75">
+                                    · {formatCharCount(file.charCount)}
+                                  </span>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          {msg.displayContent}
                         </div>
                       </div>
                     );
@@ -256,9 +548,62 @@ export function ChatScreen({
           </CardContent>
 
           <CardFooter className="flex flex-col gap-2.5 border-t border-border/70 pt-4">
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept={ACCEPTED_FILE_INPUT}
+              className="hidden"
+              onChange={(e) => {
+                const picked = Array.from(e.target.files ?? []);
+                e.target.value = "";
+                if (picked.length > 0) {
+                  void handleFilesSelected(picked);
+                }
+              }}
+            />
+
+            {isDragOver && (
+              <div className="flex w-full items-center justify-center gap-2 rounded-md border border-dashed border-[var(--accent)] bg-[var(--accent-soft)]/45 px-3 py-2 text-xs font-medium text-[var(--accent-text)]">
+                <Paperclip className="size-3.5" />
+                Drop `.pdf`, `.txt`, `.md`, `.toml`, `.json`, or `.csv` files to
+                attach
+              </div>
+            )}
+
+            {attachments.length > 0 && (
+              <div className="flex w-full flex-wrap items-center gap-1.5">
+                {attachments.map((file) => (
+                  <div
+                    key={file.id}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)]/40 py-1 pl-2.5 pr-1.5 text-xs text-foreground"
+                  >
+                    <FileText className="size-3.5 shrink-0 text-[var(--accent-text)]" />
+                    <span
+                      className="max-w-[180px] truncate font-medium"
+                      title={file.name}
+                    >
+                      {file.name}
+                    </span>
+                    <span className="font-mono text-[10.5px] text-muted-foreground">
+                      {formatCharCount(file.charCount)}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${file.name}`}
+                      onClick={() => handleRemoveAttachment(file.id)}
+                      className="inline-flex size-4 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground cursor-pointer"
+                    >
+                      <X className="size-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
             <Textarea
               rows={3}
-              placeholder={`Message ${runnerLabel}… (Press Cmd/Ctrl + Enter to send)`}
+              placeholder={`Message ${runnerLabel} or attach a resume / JD… (Cmd/Ctrl + Enter to send)`}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
@@ -269,10 +614,39 @@ export function ChatScreen({
               }}
             />
             <div className="flex w-full items-center justify-between gap-2">
-              <span className="font-mono text-[11px] text-muted-foreground">
-                MCP vault tools active · local-only session
-              </span>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      className="size-8 shrink-0"
+                      aria-label="Attach file"
+                      disabled={
+                        isThinking ||
+                        isReadingFiles ||
+                        attachments.length >= MAX_ATTACHMENTS
+                      }
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      {isReadingFiles ? (
+                        <Loader2 className="size-3.5 animate-spin" />
+                      ) : (
+                        <Paperclip className="size-3.5" />
+                      )}
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    Attach file (.pdf, .txt, .md, .toml, .json, .csv · max{" "}
+                    {MAX_ATTACHMENTS})
+                  </TooltipContent>
+                </Tooltip>
+                <span className="truncate font-mono text-[11px] text-muted-foreground">
+                  MCP vault tools active · local-only session
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
                 {isThinking ? (
                   <Button
                     type="button"
@@ -287,7 +661,7 @@ export function ChatScreen({
                   <Button
                     type="button"
                     size="sm"
-                    disabled={!draft.trim()}
+                    disabled={!canSend}
                     onClick={() => void handleSend()}
                   >
                     <Send className="size-3.5" />

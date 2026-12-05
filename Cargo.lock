@@ -4629,6 +4629,7 @@ dependencies = [
  "anyhow",
  "clap",
  "directories",
+ "pdf-extract",
  "quire-agent",
  "quire-core",
  "quire-mcp",

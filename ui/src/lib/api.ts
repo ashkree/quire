@@ -918,6 +918,26 @@ export const api = {
     }));
   },
 
+  async extractPdfText(bytes: number[]): Promise<string> {
+    return callBackend("extract_pdf_text", { bytes }, () => {
+      const kb = Math.max(1, Math.round(bytes.length / 1024));
+      return [
+        `[Simulated PDF text extraction in browser preview (${kb} KB)]`,
+        "",
+        "Clara Vance — Staff Systems Engineer",
+        "Edinburgh, UK · clara.vance@fastmail.com",
+        "",
+        "EXPERIENCE",
+        "Staff Systems Engineer, Northbridge Telemetry (2022–Present)",
+        "- Re-architected the WAL compaction pipeline in Rust, cutting p99 write latency from 48 ms to 6.2 ms under 120k events/sec load.",
+        "- Designed a deterministic SQLite snapshot sync protocol across 14,000 desktop clients with zero data-loss incidents.",
+        "",
+        "SKILLS",
+        "Rust, SQLite, Tokio, Linux Performance, PostgreSQL, TypeScript",
+      ].join("\n");
+    });
+  },
+
   async previewSelection(
     selection: Selection,
     templateId?: string | null

@@ -888,6 +888,57 @@ pub async fn run_chat_turn(
     res.map_err(|e| e.to_string())
 }
 
+const MAX_PDF_UPLOAD_BYTES: usize = 15 * 1024 * 1024;
+const MAX_EXTRACTED_PDF_CHARS: usize = 50_000;
+const PDF_TRUNCATION_NOTICE: &str = "\n\n[Truncated at 50,000 characters]";
+
+#[tauri::command]
+pub async fn extract_pdf_text(bytes: Vec<u8>) -> Result<String, String> {
+    let byte_len = bytes.len();
+    if byte_len == 0 {
+        return Err("PDF file is empty.".to_string());
+    }
+    if byte_len > MAX_PDF_UPLOAD_BYTES {
+        return Err(format!(
+            "PDF file exceeds the 15 MB upload limit ({:.1} MB).",
+            byte_len as f64 / (1024.0 * 1024.0)
+        ));
+    }
+
+    let raw_text = tokio::task::spawn_blocking(move || pdf_extract::extract_text_from_mem(&bytes))
+        .await
+        .map_err(|e| format!("PDF extraction task failed: {e}"))?
+        .map_err(|e| format!("Could not extract text from PDF: {e}"))?;
+
+    let trimmed = raw_text.trim();
+    let total_chars = trimmed.chars().count();
+    let (output, truncated) = if total_chars > MAX_EXTRACTED_PDF_CHARS {
+        let keep_chars =
+            MAX_EXTRACTED_PDF_CHARS.saturating_sub(PDF_TRUNCATION_NOTICE.chars().count());
+        let cut_byte = trimmed
+            .char_indices()
+            .nth(keep_chars)
+            .map(|(idx, _)| idx)
+            .unwrap_or(trimmed.len());
+        (
+            format!("{}{}", &trimmed[..cut_byte], PDF_TRUNCATION_NOTICE),
+            true,
+        )
+    } else {
+        (trimmed.to_string(), false)
+    };
+
+    // Never log extracted file contents; log only byte size and character count.
+    tracing::debug!(
+        pdf_bytes = byte_len,
+        extracted_chars = output.chars().count(),
+        truncated,
+        "Extracted text from uploaded PDF"
+    );
+
+    Ok(output)
+}
+
 #[tauri::command]
 pub async fn cancel_run(state: State<'_, AppState>, key: String) -> Result<bool, String> {
     Ok(state.cancel(&key))

@@ -156,6 +156,7 @@ pub fn launch_gui(paths: QuirePaths) -> ExitCode {
             commands::finalise_artifact,
             commands::export_artifact_pdf,
             commands::run_chat_turn,
+            commands::extract_pdf_text,
             commands::cancel_run,
             commands::run_doctor,
             commands::check_runners_status,
