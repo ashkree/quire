@@ -163,7 +163,7 @@ export function MiniCvPaper({
         </section>
       )}
 
-      {/* Selected Experience & Verbatim Highlights */}
+      {/* Selected Experience & Highlights */}
       <section className="mt-3.5">
         <h4 className="font-mono text-[9.5px] font-semibold uppercase tracking-[0.12em] text-[var(--accent-text)]">
           Selected Experience
@@ -179,31 +179,39 @@ export function MiniCvPaper({
               isTwoPage ? "gap-3.5" : "gap-2.5"
             )}
           >
-            {resolvedEntries.map(({ entry, highlights }) => (
-              <div key={entry.id}>
-                <div className="flex items-baseline justify-between gap-2">
-                  <p className="font-serif text-[12px] font-semibold text-foreground">
-                    {entry.title}
-                    {entry.organisation ? (
-                      <span className="font-sans text-[11px] font-normal text-[var(--ink-secondary)]">
-                        {" "}
-                        — {entry.organisation}
-                      </span>
-                    ) : null}
-                  </p>
-                  <span className="shrink-0 font-mono text-[9.5px] text-muted-foreground">
-                    {formatMonthRange(entry.start_month, entry.end_month)}
-                  </span>
+            {resolvedEntries.map(({ entry, highlights }) => {
+              const selEntry = selection.entries.find(
+                (e) => e.entry_id === entry.id
+              );
+              return (
+                <div key={entry.id}>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <p className="font-serif text-[12px] font-semibold text-foreground">
+                      {entry.title}
+                      {entry.organisation ? (
+                        <span className="font-sans text-[11px] font-normal text-[var(--ink-secondary)]">
+                          {" "}
+                          — {entry.organisation}
+                        </span>
+                      ) : null}
+                    </p>
+                    <span className="shrink-0 font-mono text-[9.5px] text-muted-foreground">
+                      {formatMonthRange(entry.start_month, entry.end_month)}
+                    </span>
+                  </div>
+                  {highlights.length > 0 && (
+                    <ul className="mt-1 list-disc space-y-1 pl-4 text-[var(--ink-secondary)]">
+                      {highlights.map((hl) => (
+                        <li key={hl.id}>
+                          {selEntry?.highlight_overrides?.[hl.id]?.trim() ||
+                            hl.body}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
-                {highlights.length > 0 && (
-                  <ul className="mt-1 list-disc space-y-1 pl-4 text-[var(--ink-secondary)]">
-                    {highlights.map((hl) => (
-                      <li key={hl.id}>{hl.body}</li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>

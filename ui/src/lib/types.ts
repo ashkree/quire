@@ -251,6 +251,7 @@ export interface ExtractedApplication {
 export interface SelectionEntry {
   entry_id: string;
   highlight_ids: string[];
+  highlight_overrides?: Record<string, string>;
 }
 
 export interface SelectionEmail {

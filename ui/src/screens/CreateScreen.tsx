@@ -16,6 +16,7 @@ import {
   Mail,
   Plus,
   RefreshCw,
+  RotateCcw,
   Sparkles,
   Square,
   Trash2,
@@ -682,6 +683,44 @@ export function CreateScreen({
     });
   }
 
+  function cleanSelectionForApi(sel: Selection): Selection {
+    const hlBodyById = new Map(
+      (vault?.highlights ?? []).map((h) => [h.id, h.body.trim()])
+    );
+    return {
+      ...sel,
+      entries: sel.entries.map((entry) => {
+        const rawOverrides = entry.highlight_overrides;
+        if (!rawOverrides) {
+          return {
+            entry_id: entry.entry_id,
+            highlight_ids: entry.highlight_ids,
+          };
+        }
+        const selectedSet = new Set(entry.highlight_ids);
+        const cleaned: Record<string, string> = {};
+        for (const [id, text] of Object.entries(rawOverrides)) {
+          if (!selectedSet.has(id)) continue;
+          const trimmed = text.trim();
+          if (!trimmed) continue;
+          if (hlBodyById.get(id) === trimmed) continue;
+          cleaned[id] = trimmed;
+        }
+        if (Object.keys(cleaned).length === 0) {
+          return {
+            entry_id: entry.entry_id,
+            highlight_ids: entry.highlight_ids,
+          };
+        }
+        return {
+          entry_id: entry.entry_id,
+          highlight_ids: entry.highlight_ids,
+          highlight_overrides: cleaned,
+        };
+      }),
+    };
+  }
+
   function toggleHighlight(
     entryId: string,
     highlightId: string,
@@ -705,10 +744,75 @@ export function CreateScreen({
           const nextIds = checked
             ? Array.from(new Set([...e.highlight_ids, highlightId]))
             : e.highlight_ids.filter((id) => id !== highlightId);
+          if (!checked && e.highlight_overrides && highlightId in e.highlight_overrides) {
+            const { [highlightId]: _removed, ...restOverrides } =
+              e.highlight_overrides;
+            if (Object.keys(restOverrides).length === 0) {
+              const { highlight_overrides: _empty, ...restEntry } = e;
+              return { ...restEntry, highlight_ids: nextIds };
+            }
+            return {
+              ...e,
+              highlight_ids: nextIds,
+              highlight_overrides: restOverrides,
+            };
+          }
           return { ...e, highlight_ids: nextIds };
         }),
       };
     });
+  }
+
+  function updateHighlightOverride(
+    entryId: string,
+    highlightId: string,
+    nextText: string,
+    vaultBody: string
+  ) {
+    updateSelection((prev) => ({
+      ...prev,
+      entries: prev.entries.map((e) => {
+        if (e.entry_id !== entryId) return e;
+        if (nextText.trim() === vaultBody.trim()) {
+          if (!e.highlight_overrides || !(highlightId in e.highlight_overrides)) {
+            return e;
+          }
+          const { [highlightId]: _removed, ...restOverrides } =
+            e.highlight_overrides;
+          if (Object.keys(restOverrides).length === 0) {
+            const { highlight_overrides: _empty, ...restEntry } = e;
+            return restEntry;
+          }
+          return { ...e, highlight_overrides: restOverrides };
+        }
+        return {
+          ...e,
+          highlight_overrides: {
+            ...(e.highlight_overrides ?? {}),
+            [highlightId]: nextText,
+          },
+        };
+      }),
+    }));
+  }
+
+  function resetHighlightOverride(entryId: string, highlightId: string) {
+    updateSelection((prev) => ({
+      ...prev,
+      entries: prev.entries.map((e) => {
+        if (e.entry_id !== entryId) return e;
+        if (!e.highlight_overrides || !(highlightId in e.highlight_overrides)) {
+          return e;
+        }
+        const { [highlightId]: _removed, ...restOverrides } =
+          e.highlight_overrides;
+        if (Object.keys(restOverrides).length === 0) {
+          const { highlight_overrides: _empty, ...restEntry } = e;
+          return restEntry;
+        }
+        return { ...e, highlight_overrides: restOverrides };
+      }),
+    }));
   }
 
   function moveHighlight(
@@ -786,7 +890,11 @@ export function CreateScreen({
     setIsTweaking(true);
     try {
       const appId = activeAppId ?? "draft-kit";
-      const result = await api.tweakKitSelection(appId, selection, instruction);
+      const result = await api.tweakKitSelection(
+        appId,
+        cleanSelectionForApi(selection),
+        instruction
+      );
       if (tweakSeqRef.current !== seq) return;
       setSelection(result.selection);
       setDraftDirty(true);
@@ -818,7 +926,7 @@ export function CreateScreen({
     setPreviewError(null);
     try {
       const result = await api.previewSelection(
-        selectionOverride ?? selection,
+        cleanSelectionForApi(selectionOverride ?? selection),
         templateId
       );
       if (previewSeqRef.current !== seq) return false;
@@ -852,7 +960,7 @@ export function CreateScreen({
     setIsCheckingStep2Pages(true);
     try {
       const result = await api.previewSelection(
-        selection,
+        cleanSelectionForApi(selection),
         selectedTemplateId || null
       );
       if (step2CheckSeqRef.current !== seq) return;
@@ -965,7 +1073,7 @@ export function CreateScreen({
       if (!artifactId || draftDirty) {
         const draft = await api.saveDraft(
           appId,
-          selection,
+          cleanSelectionForApi(selection),
           selectedTemplateId || null
         );
         artifactId = draft.id;
@@ -1558,7 +1666,7 @@ export function CreateScreen({
 
             <CardFooter className="justify-between border-t border-border/70 pt-4">
               <span className="text-xs text-muted-foreground">
-                Next: curate verbatim highlights &amp; outreach email.
+                Next: curate &amp; tailor highlights and outreach email.
               </span>
               <div className="flex flex-wrap items-center gap-2">
                 {isSelecting && (
@@ -1675,7 +1783,7 @@ export function CreateScreen({
                     },
                     {
                       ok: (vault?.highlights.length ?? 0) > 0,
-                      label: `${vault?.highlights.length ?? 0} verbatim vault highlights ready`,
+                      label: `${vault?.highlights.length ?? 0} vault highlights ready`,
                     },
                   ].map((item) => (
                     <li
@@ -1708,9 +1816,9 @@ export function CreateScreen({
             <CardHeader>
               <CardTitle>Curate Content</CardTitle>
               <CardDescription>
-                Tailor the summary, toggle or reorder verbatim highlights from
-                your Profile (INV-2), pick skills, and refine your outreach
-                email.
+                Tailor the summary, pick skills, and refine your outreach email.
+                Highlights stay anchored to your Profile — edit freely or reset
+                anytime (D-037).
               </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-6">
@@ -1732,10 +1840,10 @@ export function CreateScreen({
 
               <Separator />
 
-              {/* Selected Experience & Verbatim Highlights */}
+              {/* Selected Experience & Highlights */}
               <div className="flex flex-col gap-3">
                 <div className="flex items-center justify-between">
-                  <Label>Selected Experience &amp; Verbatim Highlights</Label>
+                  <Label>Selected Experience &amp; Highlights</Label>
                   <Badge variant="secondary">
                     {selection.entries.reduce(
                       (acc, e) => acc + e.highlight_ids.length,
@@ -1848,12 +1956,18 @@ export function CreateScreen({
                                 selEntry?.highlight_ids.includes(hl.id) ?? false;
                               const hlIdx =
                                 selEntry?.highlight_ids.indexOf(hl.id) ?? -1;
+                              const currentText =
+                                selEntry?.highlight_overrides?.[hl.id] ??
+                                hl.body;
+                              const isTailored =
+                                hlChecked &&
+                                currentText.trim() !== hl.body.trim();
                               return (
                                 <div
                                   key={hl.id}
                                   className="flex items-start justify-between gap-2 rounded-sm border border-border/60 bg-card px-2.5 py-2"
                                 >
-                                  <div className="flex items-start gap-2">
+                                  <div className="flex min-w-0 flex-1 items-start gap-2">
                                     <Checkbox
                                       id={`hl-${hl.id}`}
                                       checked={hlChecked}
@@ -1864,14 +1978,60 @@ export function CreateScreen({
                                           v === true
                                         )
                                       }
-                                      className="mt-0.5"
+                                      className="mt-1"
                                     />
-                                    <label
-                                      htmlFor={`hl-${hl.id}`}
-                                      className="text-xs leading-relaxed text-foreground/90 cursor-pointer"
-                                    >
-                                      {hl.body}
-                                    </label>
+                                    {hlChecked ? (
+                                      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                                        <Textarea
+                                          id={`hl-edit-${hl.id}`}
+                                          aria-label="Edit highlight text"
+                                          rows={2}
+                                          maxLength={600}
+                                          value={currentText}
+                                          onChange={(e) =>
+                                            updateHighlightOverride(
+                                              entry.id,
+                                              hl.id,
+                                              e.target.value,
+                                              hl.body
+                                            )
+                                          }
+                                          className="min-h-[52px] resize-y bg-[var(--paper-soft)] px-2.5 py-1.5 text-xs leading-relaxed text-foreground/95"
+                                        />
+                                        {isTailored && (
+                                          <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <Badge
+                                              variant="accent"
+                                              className="h-5 px-2 text-[10px]"
+                                            >
+                                              Tailored
+                                            </Badge>
+                                            <Button
+                                              type="button"
+                                              variant="ghost"
+                                              size="sm"
+                                              className="h-6 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+                                              onClick={() =>
+                                                resetHighlightOverride(
+                                                  entry.id,
+                                                  hl.id
+                                                )
+                                              }
+                                            >
+                                              <RotateCcw className="size-3" />
+                                              Reset to original
+                                            </Button>
+                                          </div>
+                                        )}
+                                      </div>
+                                    ) : (
+                                      <label
+                                        htmlFor={`hl-${hl.id}`}
+                                        className="text-xs leading-relaxed text-foreground/90 cursor-pointer"
+                                      >
+                                        {hl.body}
+                                      </label>
+                                    )}
                                   </div>
                                   {hlChecked && (
                                     <div className="flex shrink-0 items-center gap-0.5">
@@ -1913,12 +2073,12 @@ export function CreateScreen({
                               );
                             })}
 
-                            {/* Inline + Add highlight to Profile (INV-2) */}
+                            {/* Inline + Add highlight to Profile (D-037) */}
                             {addingHighlightFor === entry.id ? (
                               <div className="mt-1 flex flex-col gap-2 rounded-sm border border-[var(--accent-border)] bg-[var(--accent-soft)]/40 p-2.5">
                                 <Textarea
                                   rows={2}
-                                  placeholder="Write a verbatim highlight to save to your Profile vault…"
+                                  placeholder="Write a highlight to save to your Profile vault…"
                                   value={newHighlightBody}
                                   onChange={(e) =>
                                     setNewHighlightBody(e.target.value)
