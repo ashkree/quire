@@ -199,6 +199,45 @@ pub fn validate(
                 }
             }
         }
+
+        // D-037: Validate highlight_overrides keys are selected in this entry and values are 1..=600 trimmed chars
+        let selected_hl_ids: HashSet<&str> =
+            sel_entry.highlight_ids.iter().map(String::as_str).collect();
+        for (hl_id, override_text) in &sel_entry.highlight_overrides {
+            let override_path = format!("/entries/{entry_idx}/highlight_overrides/{hl_id}");
+            if !selected_hl_ids.contains(hl_id.as_str()) {
+                errors.push(ValidationError {
+                    code: "INVALID_OVERRIDE".to_string(),
+                    message: format!(
+                        "Highlight override '{}' is not listed in entries[{entry_idx}].highlight_ids. Only override highlight IDs selected for this entry, or remove the override key.",
+                        hl_id
+                    ),
+                    path: override_path.clone(),
+                });
+            }
+
+            let trimmed = override_text.trim();
+            if trimmed.is_empty() {
+                errors.push(ValidationError {
+                    code: "INVALID_OVERRIDE".to_string(),
+                    message: format!(
+                        "Highlight override for '{}' must be non-empty after trimming. Provide tailored bullet text (1-600 chars) or remove the override key to use the vault original.",
+                        hl_id
+                    ),
+                    path: override_path.clone(),
+                });
+            } else if trimmed.chars().count() > 600 {
+                errors.push(ValidationError {
+                    code: "INVALID_OVERRIDE".to_string(),
+                    message: format!(
+                        "Highlight override for '{}' exceeds 600 characters ({} chars). Shorten the tailored bullet to 600 characters or fewer.",
+                        hl_id,
+                        trimmed.chars().count()
+                    ),
+                    path: override_path,
+                });
+            }
+        }
     }
 
     // Check skills
@@ -293,6 +332,14 @@ pub fn validate(
     check_field_numbers(&selection.summary, "summary");
     check_field_numbers(&selection.email.subject, "email.subject");
     check_field_numbers(&selection.email.body, "email.body");
+
+    // D-037 / VAL-5: scan all tailored highlight overrides for unsourced numbers
+    for (entry_idx, sel_entry) in selection.entries.iter().enumerate() {
+        for (hl_id, override_text) in &sel_entry.highlight_overrides {
+            let field_name = format!("entries[{entry_idx}].highlight_overrides[{hl_id}]");
+            check_field_numbers(override_text, &field_name);
+        }
+    }
 
     Ok(warnings)
 }
@@ -603,6 +650,74 @@ mod tests {
         assert!(res.is_ok());
         let warnings = res.unwrap();
         assert!(warnings.iter().any(|w| w.code == "EMPTY_ENTRY"));
+    }
+
+    #[test]
+    fn test_d_037_valid_highlight_override_passes() {
+        let snapshot = sample_snapshot();
+        let mut selection = sample_selection();
+        let hl_id = selection.entries[0].highlight_ids[0].clone();
+        selection.entries[0].highlight_overrides.insert(
+            hl_id,
+            "Built a Rust multi-raft storage engine, cutting tail latency by 45%.".to_string(),
+        );
+
+        let warnings = validate(&selection, &snapshot).expect("valid override should pass");
+        assert!(
+            warnings.is_empty(),
+            "expected no warnings, got {warnings:?}"
+        );
+    }
+
+    #[test]
+    fn test_d_037_override_for_unselected_highlight_fails() {
+        let snapshot = sample_snapshot();
+        let mut selection = sample_selection();
+        selection.entries[0].highlight_overrides.insert(
+            "019335a0-9999-7000-8000-000000000099".to_string(),
+            "Tailored text for an unselected highlight.".to_string(),
+        );
+
+        let errs = validate(&selection, &snapshot).expect_err("unselected override must fail");
+        assert!(errs.iter().any(|e| e.code == "INVALID_OVERRIDE"
+            && e.path == "/entries/0/highlight_overrides/019335a0-9999-7000-8000-000000000099"));
+    }
+
+    #[test]
+    fn test_d_037_whitespace_or_too_long_override_fails() {
+        let snapshot = sample_snapshot();
+        let mut selection = sample_selection();
+        let hl_id = selection.entries[0].highlight_ids[0].clone();
+        selection.entries[0]
+            .highlight_overrides
+            .insert(hl_id.clone(), "   \t\n  ".to_string());
+
+        let errs = validate(&selection, &snapshot).expect_err("whitespace override must fail");
+        assert!(errs.iter().any(|e| e.code == "INVALID_OVERRIDE"));
+
+        selection.entries[0]
+            .highlight_overrides
+            .insert(hl_id, "x".repeat(601));
+        let errs_long = validate(&selection, &snapshot).expect_err("too-long override must fail");
+        assert!(errs_long
+            .iter()
+            .any(|e| e.code == "INVALID_OVERRIDE" || e.code == "SCHEMA"));
+    }
+
+    #[test]
+    fn test_d_037_val_5_unsourced_number_in_highlight_override_warns() {
+        let snapshot = sample_snapshot();
+        let mut selection = sample_selection();
+        let hl_id = selection.entries[0].highlight_ids[0].clone();
+        selection.entries[0].highlight_overrides.insert(
+            hl_id.clone(),
+            "Designed a Rust storage engine reducing tail latency by 92%.".to_string(),
+        );
+
+        let warnings = validate(&selection, &snapshot).expect("VAL-5 is a warning");
+        assert!(warnings.iter().any(|w| {
+            w.code == "UNSOURCED_NUMBER" && w.message.contains("92%") && w.message.contains(&hl_id)
+        }));
     }
 
     // Property-based test for VAL-5

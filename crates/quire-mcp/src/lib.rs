@@ -17,12 +17,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 pub const SERVER_INSTRUCTIONS: &str =
-    "The vault is the only source of facts; bullets cannot be rewritten; summaries and emails must not introduce numbers absent from the vault.";
+    "The vault is the only source of facts; every CV bullet must anchor to a stored highlight_id in entries[].highlight_ids and may optionally tailor phrasing via entries[].highlight_overrides (1-600 chars) while preserving factual accuracy; highlight_overrides, summaries, and emails must not introduce numbers absent from the vault (VAL-5); never attempt to finalise artifacts (INV-1).";
 
 pub const WRITE_SERVER_INSTRUCTIONS: &str =
-    "The vault is the only source of facts; bullets cannot be rewritten; summaries and emails must not introduce numbers absent from the vault. \
+    "The vault is the only source of facts; every CV bullet must anchor to a stored highlight_id in entries[].highlight_ids and may optionally tailor phrasing via entries[].highlight_overrides (1-600 chars) while preserving factual accuracy; highlight_overrides, summaries, and emails must not introduce numbers absent from the vault (VAL-5). \
      Write mode (--allow-vault-writes) is enabled: you may manage the user's career profile (vault), log and update job applications in the tracker, list templates, and submit CV drafts. \
-     Never fabricate facts or numbers not provided by the user, and never attempt to finalise artifacts (finalising is user-only).";
+     Never fabricate facts or numbers not provided by the user, and never attempt to finalise artifacts (finalising is user-only, INV-1).";
 
 #[derive(Clone)]
 pub struct QuireMcpServer {

@@ -1,4 +1,4 @@
-//! Backend agent helpers for the 3-step Create Application Kit flow (INV-1, INV-2, INV-9, AGENT-2).
+//! Backend agent helpers for the 3-step Create Application Kit flow (INV-1, INV-9, AGENT-2, D-037).
 //!
 //! 1. [`extract_application_details`]: extracts structured application fields from a rough job note
 //!    using the configured `claude` or `agy` runner (no MCP tools needed).
@@ -26,7 +26,7 @@ use crate::process::{
 };
 use crate::AgentError;
 
-/// Read-only MCP arguments (no `--allow-vault-writes`, preserving INV-2).
+/// Read-only MCP arguments (no `--allow-vault-writes`).
 const KIT_READONLY_MCP_ARGS: &[&str] = &["--mcp"];
 
 /// Read-only MCP tools allowed during kit selection and tweaking (`submit_draft` excluded per INV-1).
@@ -113,9 +113,13 @@ pub fn build_select_kit_prompt(app_id: &str) -> String {
     format!(
         "Call the read-only Quire MCP tools (`get_application` with application_id \"{app_id}\", \
          `get_profile`, `list_tags`, and `get_vault`) to inspect the job description and career vault.\n\
-         Do NOT call `submit_draft` or any write tool.\n\
-         Select the most relevant entries, verbatim highlight IDs (INV-2), and skill IDs, write a concise tailored summary \
-         and outreach email, and return ONLY the structured Selection JSON matching the required schema."
+         Do NOT call `submit_draft` or any write tool, and never attempt to finalise artifacts (INV-1).\n\
+         Select the most relevant entries, highlight IDs, and skill IDs, write a concise tailored summary \
+         and outreach email, and optionally tailor the phrasing of selected highlights via \
+         `entries[].highlight_overrides` (`{{ \"<highlight_id>\": \"<tailored bullet>\" }}`, 1-600 chars) \
+         while keeping every bullet anchored to a real `highlight_id`, preserving factual accuracy, and \
+         never introducing numbers absent from the vault (VAL-5, D-037). \
+         Return ONLY the structured Selection JSON matching the required schema."
     )
 }
 
@@ -132,9 +136,12 @@ pub fn build_tweak_kit_prompt(
         "You are refining an existing CV & outreach email selection for application_id \"{app_id}\".\n\
          Call the read-only Quire MCP tools (`get_application` with application_id \"{app_id}\", \
          `get_profile`, `list_tags`, and `get_vault`) as needed to verify valid IDs and vault facts.\n\
-         Do NOT call `submit_draft` or any write tool.\n\
-         Apply ONLY the user's requested changes while keeping all untouched parts intact, all IDs valid in the vault, \
-         and all bullets verbatim (INV-2). Return ONLY the updated Selection JSON matching the required schema.\n\n\
+         Do NOT call `submit_draft` or any write tool, and never attempt to finalise artifacts (INV-1).\n\
+         Apply ONLY the user's requested changes while keeping all untouched parts intact and all IDs valid in the vault. \
+         You may optionally tailor phrasing of selected highlights via `entries[].highlight_overrides` \
+         (`{{ \"<highlight_id>\": \"<tailored bullet>\" }}`, 1-600 chars) while keeping every bullet anchored to a real \
+         `highlight_id`, preserving factual accuracy, and never introducing numbers absent from the vault (VAL-5, D-037). \
+         Return ONLY the updated Selection JSON matching the required schema.\n\n\
          --- CURRENT SELECTION JSON ---\n{current_json}\n--- END CURRENT SELECTION JSON ---\n\n\
          --- USER TWEAK INSTRUCTION ---\n{}\n--- END USER TWEAK INSTRUCTION ---",
         instruction.trim()
@@ -345,7 +352,7 @@ async fn run_readonly_selection_turn(
 }
 
 /// Run the configured agent with read-only `quire --mcp` to produce a validated [`Selection`] and
-/// warnings for `app_id`, without rendering a PDF or inserting a draft artifact (INV-1, INV-2, AGENT-2).
+/// warnings for `app_id`, without rendering a PDF or inserting a draft artifact (INV-1, AGENT-2, D-037).
 pub async fn select_kit_content(
     pool: &SqlitePool,
     app_id: &str,
@@ -374,7 +381,7 @@ pub async fn select_kit_content(
 }
 
 /// Refine an existing [`Selection`] using the user's tweak `instruction` via read-only `quire --mcp`,
-/// returning a newly validated [`Selection`] and warnings without rendering or inserting a draft (INV-1, INV-2).
+/// returning a newly validated [`Selection`] and warnings without rendering or inserting a draft (INV-1, D-037).
 pub async fn tweak_kit_selection(
     pool: &SqlitePool,
     app_id: &str,
@@ -474,6 +481,7 @@ mod tests {
             entries: vec![SelectionEntry {
                 entry_id: "ent-1".to_string(),
                 highlight_ids: vec!["hl-1".to_string()],
+                ..Default::default()
             }],
             skill_ids: vec!["sk-1".to_string()],
             email: SelectionEmail {

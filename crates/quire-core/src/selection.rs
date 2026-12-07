@@ -1,6 +1,7 @@
 //! CV selection models matching SPEC 7.1.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 /// Embedded JSON Schema matching SPEC 7.1.
@@ -25,12 +26,14 @@ impl std::fmt::Display for ValidationError {
 
 impl std::error::Error for ValidationError {}
 
-/// An entry and its selected highlight IDs within a selection.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// An entry and its selected highlight IDs (with optional anchored phrasing overrides per D-037) within a selection.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SelectionEntry {
     pub entry_id: String,
     pub highlight_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub highlight_overrides: BTreeMap<String, String>,
 }
 
 /// Outreach email subject and body within a selection.
@@ -316,5 +319,54 @@ mod tests {
         assert!(res.is_err());
         let errs = res.unwrap_err();
         assert!(errs.iter().any(|e| e.code == "SCHEMA"));
+    }
+
+    #[test]
+    fn test_schema_accepts_valid_highlight_overrides_d_037() {
+        let mut val: serde_json::Value =
+            serde_json::from_str(include_str!("../../../tests/fixtures/selection/full.json"))
+                .unwrap();
+        let hl_id = val["entries"][0]["highlight_ids"][0]
+            .as_str()
+            .unwrap()
+            .to_string();
+        val["entries"][0]["highlight_overrides"] = serde_json::json!({
+            hl_id.clone(): "Architected a multi-raft Rust storage engine cutting tail latency by 45%."
+        });
+
+        let sel = parse_selection_from_value(&val).expect("valid override should parse");
+        assert_eq!(
+            sel.entries[0]
+                .highlight_overrides
+                .get(&hl_id)
+                .map(String::as_str),
+            Some("Architected a multi-raft Rust storage engine cutting tail latency by 45%.")
+        );
+
+        let serialized = serde_json::to_value(&sel).unwrap();
+        assert!(validate_selection_schema(&serialized).is_ok());
+        assert!(serialized["entries"][0]
+            .get("highlight_overrides")
+            .is_some());
+        assert!(serialized["entries"][1]
+            .get("highlight_overrides")
+            .is_none());
+    }
+
+    #[test]
+    fn test_schema_rejects_empty_or_too_long_highlight_overrides_d_037() {
+        let mut val: serde_json::Value =
+            serde_json::from_str(include_str!("../../../tests/fixtures/selection/full.json"))
+                .unwrap();
+        let hl_id = val["entries"][0]["highlight_ids"][0]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        val["entries"][0]["highlight_overrides"] = serde_json::json!({ hl_id.clone(): "" });
+        assert!(validate_selection_schema(&val).is_err());
+
+        val["entries"][0]["highlight_overrides"] = serde_json::json!({ hl_id: "a".repeat(601) });
+        assert!(validate_selection_schema(&val).is_err());
     }
 }

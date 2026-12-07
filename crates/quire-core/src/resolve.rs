@@ -27,7 +27,7 @@ pub struct ResolvedProfile {
     pub links: Vec<ResolvedProfileLink>,
 }
 
-/// A resolved entry with formatted dates and ordered verbatim highlights (INV-2).
+/// A resolved entry with formatted dates and ordered highlights (verbatim or anchored overrides per D-037).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResolvedEntry {
     pub title: String,
@@ -151,11 +151,11 @@ pub fn resolve(selection: &Selection, snapshot: &VaultSnapshot) -> ResolvedCv {
     };
 
     // 2. Index selected entries by kind
-    // Keep map of entry_id -> selected highlight_ids preserving selection order
-    let selected_entry_map: HashMap<&str, &[String]> = selection
+    // Keep map of entry_id -> SelectionEntry preserving selection order and highlight overrides (D-037)
+    let selected_entry_map: HashMap<&str, &crate::selection::SelectionEntry> = selection
         .entries
         .iter()
-        .map(|e| (e.entry_id.as_str(), e.highlight_ids.as_slice()))
+        .map(|e| (e.entry_id.as_str(), e))
         .collect();
 
     // Group selected entries from the snapshot by kind
@@ -199,20 +199,25 @@ pub fn resolve(selection: &Selection, snapshot: &VaultSnapshot) -> ResolvedCv {
 
         let mut resolved_entries = Vec::with_capacity(kind_entries.len());
         for e in kind_entries {
-            // RESOLVE-3: Order highlights exactly as listed in selection
-            let selected_hl_ids = selected_entry_map
-                .get(e.entry.id.as_str())
-                .copied()
-                .unwrap_or_default();
-
-            let mut highlights = Vec::with_capacity(selected_hl_ids.len());
-            for hl_id in selected_hl_ids {
-                if let Some(hl) = e
-                    .highlights
-                    .iter()
-                    .find(|h| h.highlight.id == hl_id.as_str())
-                {
-                    highlights.push(hl.highlight.body.clone());
+            // RESOLVE-3: Order highlights exactly as listed in selection; apply anchored overrides (D-037)
+            let mut highlights = Vec::new();
+            if let Some(sel_entry) = selected_entry_map.get(e.entry.id.as_str()) {
+                highlights.reserve(sel_entry.highlight_ids.len());
+                for hl_id in &sel_entry.highlight_ids {
+                    if let Some(hl) = e
+                        .highlights
+                        .iter()
+                        .find(|h| h.highlight.id == hl_id.as_str())
+                    {
+                        let text = sel_entry
+                            .highlight_overrides
+                            .get(hl_id)
+                            .map(|s| s.trim())
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string)
+                            .unwrap_or_else(|| hl.highlight.body.clone());
+                        highlights.push(text);
+                    }
                 }
             }
 
@@ -468,10 +473,12 @@ mod tests {
                 SelectionEntry {
                     entry_id: "ent-cert-1".into(),
                     highlight_ids: vec![],
+                    ..Default::default()
                 },
                 SelectionEntry {
                     entry_id: "ent-exp-past".into(),
                     highlight_ids: vec!["hl-1".into()],
+                    ..Default::default()
                 },
             ],
             skill_ids: vec!["sk-1".into()],
@@ -503,10 +510,12 @@ mod tests {
                 SelectionEntry {
                     entry_id: "ent-exp-past".into(),
                     highlight_ids: vec![],
+                    ..Default::default()
                 },
                 SelectionEntry {
                     entry_id: "ent-exp-curr".into(),
                     highlight_ids: vec![],
+                    ..Default::default()
                 },
             ],
             skill_ids: vec![],
@@ -534,6 +543,7 @@ mod tests {
             entries: vec![SelectionEntry {
                 entry_id: "ent-exp-past".into(),
                 highlight_ids: vec!["hl-2".into(), "hl-1".into()],
+                ..Default::default()
             }],
             skill_ids: vec![],
             email: SelectionEmail {
@@ -561,18 +571,22 @@ mod tests {
                 SelectionEntry {
                     entry_id: "ent-exp-curr".into(),
                     highlight_ids: vec![],
+                    ..Default::default()
                 },
                 SelectionEntry {
                     entry_id: "ent-exp-past".into(),
                     highlight_ids: vec![],
+                    ..Default::default()
                 },
                 SelectionEntry {
                     entry_id: "ent-cert-1".into(),
                     highlight_ids: vec![],
+                    ..Default::default()
                 },
                 SelectionEntry {
                     entry_id: "ent-edu-1".into(),
                     highlight_ids: vec![],
+                    ..Default::default()
                 },
             ],
             skill_ids: vec![],
@@ -647,6 +661,7 @@ mod tests {
             entries: vec![SelectionEntry {
                 entry_id: "ent-cert-1".into(), // has no location, url, description
                 highlight_ids: vec![],
+                ..Default::default()
             }],
             skill_ids: vec!["sk-4".into()], // has no category
             email: SelectionEmail {
@@ -806,12 +821,14 @@ mod tests {
                         "019335a0-1000-7000-8000-000000000002".into(),
                         "019335a0-1000-7000-8000-000000000003".into(),
                     ],
+                    ..Default::default()
                 },
                 SelectionEntry {
                     entry_id: "019335a0-2000-7000-8000-000000000001".into(),
                     highlight_ids: vec![
                         "019335a0-2000-7000-8000-000000000002".into(),
                     ],
+                    ..Default::default()
                 },
             ],
             skill_ids: vec![
@@ -875,6 +892,7 @@ mod tests {
             entries: vec![SelectionEntry {
                 entry_id: "019335a0-4000-7000-8000-000000000001".into(),
                 highlight_ids: vec![],
+                ..Default::default()
             }],
             skill_ids: vec!["019335a0-5000-7000-8000-000000000001".into()],
             email: SelectionEmail {
@@ -952,6 +970,7 @@ mod tests {
             entries: vec![SelectionEntry {
                 entry_id: "019335a0-6000-7000-8000-000000000001".into(),
                 highlight_ids: vec!["019335a0-6000-7000-8000-000000000002".into()],
+                ..Default::default()
             }],
             skill_ids: vec!["019335a0-7000-7000-8000-000000000001".into()],
             email: SelectionEmail {
@@ -976,5 +995,39 @@ mod tests {
 
         let read_special_res: ResolvedCv = serde_json::from_str(&special_res_json).unwrap();
         assert_eq!(read_special_res, special_resolved);
+    }
+
+    #[test]
+    fn test_resolve_applies_trimmed_highlight_overrides_and_falls_back_d_037() {
+        let snapshot = make_test_snapshot();
+        let mut overrides = std::collections::BTreeMap::new();
+        overrides.insert(
+            "hl-1".to_string(),
+            "  Automated Python VaR pipelines for regulatory risk reporting  ".to_string(),
+        );
+        overrides.insert("hl-2".to_string(), "   ".to_string());
+
+        let selection = Selection {
+            summary: "Summary".into(),
+            entries: vec![SelectionEntry {
+                entry_id: "ent-exp-past".into(),
+                highlight_ids: vec!["hl-1".into(), "hl-2".into()],
+                highlight_overrides: overrides,
+            }],
+            skill_ids: vec![],
+            email: SelectionEmail {
+                subject: "Subj".into(),
+                body: "Body".into(),
+            },
+        };
+
+        let resolved = resolve(&selection, &snapshot);
+        let highlights = &resolved.sections[0].entries[0].highlights;
+        assert_eq!(highlights.len(), 2);
+        assert_eq!(
+            highlights[0],
+            "Automated Python VaR pipelines for regulatory risk reporting"
+        );
+        assert_eq!(highlights[1], "Audited credit risk models");
     }
 }

@@ -19,6 +19,14 @@
             "type": "array",
             "maxItems": 6,
             "items": { "type": "string" }
+          },
+          "highlight_overrides": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 600
+            }
           }
         }
       }
