@@ -70,14 +70,6 @@ impl DataVersionWatcher {
 
 /// Launches the Tauri v2 desktop application embedding `ui/dist` (SPEC 12, NFR-3, D-035).
 pub fn launch_gui(paths: QuirePaths) -> ExitCode {
-    // Prevent WebKitGTK DMA-BUF rendering freezes on Linux compositors before GTK initializes.
-    #[cfg(target_os = "linux")]
-    {
-        if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
-            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
-        }
-    }
-
     // Configure GUI logging to stderr AND <data_dir>/quire.log (ERR-3).
     if let Err(err) = init_gui_logging(&paths.data_dir) {
         eprintln!("Warning: could not initialize file logger: {}", err);
