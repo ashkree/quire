@@ -12,6 +12,10 @@ OUT_DIR="${2:-${REPO_ROOT}/target/bundle}"
 cd "${REPO_ROOT}"
 export SQLX_OFFLINE=true
 
+echo "Building frontend assets (ui/dist)..."
+pnpm --dir ui install --frozen-lockfile
+pnpm --dir ui build
+
 echo "Building release binary for ${TARGET}..."
 if [ "${TARGET}" = "native" ] || [ "${TARGET}" = "$(uname -m)" ]; then
     cargo build --release -p quire-app
