@@ -4,30 +4,16 @@ Quire is a local desktop app that stores your career history in a private vault 
 
 ---
 
-## Quick Install on Mac
+## Download Quire (Easiest — Mac & Windows)
 
-No coding experience needed — you only need to run one command.
+Prebuilt installers are published on the GitHub **Releases** page (click **Releases** in the right-hand sidebar of this repository).
 
-1. **Download Quire**
-   Click the green **Code** button at the top of this GitHub page, choose **Download ZIP**, and double-click the downloaded `.zip` file to unzip it.
+- **macOS (Apple Silicon):** download `Quire_..._aarch64.dmg`, double-click to open it, and drag **Quire** into your **Applications** folder.
+- **Windows 10/11 (64-bit):** download `Quire_..._x64-setup.exe` and double-click to run the installer.
 
-2. **Open the folder in Terminal**
-   Press **`⌘ + Space`**, type **`Terminal`**, and press **Enter**.
-   In the Terminal window, type `cd ` (with a space after `cd`), drag the unzipped `quire` folder from Finder into the Terminal window, and press **Enter**.
-
-3. **Run the installer**
-   Paste this command into Terminal and press **Enter**:
-   ```bash
-   ./install-mac.sh
-   ```
-   The installer checks for any missing tools, installs them for you, builds **Quire.app**, and copies it into your **Applications** folder. The first build takes about **5–8 minutes** (later updates are much faster).
-
-   > **Note:** If macOS pops up a window asking to install *Apple Command Line Tools*, click **Install**, wait for it to finish, and run `./install-mac.sh` once more.
-
-4. **Open Quire**
-   Press **`⌘ + Space`**, type **`Quire`**, and press **Enter** — or double-click **Quire** in your **Applications** folder.
-
-   > **Gatekeeper note:** If macOS says Quire cannot be opened because it is from an unidentified developer, open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway**.
+> **First-launch security notes (unsigned installers):**
+> - **macOS:** If macOS says Quire cannot be opened because it is from an unidentified developer, open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway**.
+> - **Windows:** If Windows Defender SmartScreen shows *"Windows protected your PC"*, click **More info** and then **Run anyway**.
 
 ---
 
@@ -37,7 +23,7 @@ Quire uses a local AI CLI to tailor your CV and draft outreach emails. Install w
 
 ### Option 1: Claude Code (`claude`)
 
-1. In Terminal, install Claude Code:
+1. Open **Terminal** (Mac) or **PowerShell** (Windows) and install Claude Code (requires [Node.js](https://nodejs.org)):
    ```bash
    npm install -g @anthropic-ai/claude-code
    ```
@@ -45,22 +31,35 @@ Quire uses a local AI CLI to tailor your CV and draft outreach emails. Install w
    ```bash
    claude
    ```
-   Follow the browser sign-in prompt, then you can close Terminal.
+   Follow the browser sign-in prompt, then you can close the terminal window.
 
 ### Option 2: Antigravity (`agy`)
 
 1. Install the Antigravity CLI (`agy`) following the Antigravity installation guide.
-2. Sign in by running:
+2. Open **Terminal** (Mac) or **PowerShell** (Windows) and sign in by running:
    ```bash
    agy
    ```
-   Follow the sign-in prompt, then you can close Terminal.
+   Follow the sign-in prompt, then you can close the terminal window.
 
 Once you open Quire, the built-in **First-Time Setup Guide** and **Settings** screen will automatically verify that `claude` or `agy` is ready and let you switch between them in one click.
 
 ---
 
-## Linux / Developer Setup
+## Build from Source
+
+### macOS (one-command source build)
+
+If you prefer building from source on Mac instead of using the `.dmg` installer:
+
+1. Download or clone this repository and open the folder in **Terminal**.
+2. Run:
+   ```bash
+   ./install-mac.sh
+   ```
+   The script installs any missing build tools, compiles **Quire.app**, and copies it to `/Applications`.
+
+### Linux & Developer Setup
 
 Requirements: Rust toolchain (`rust-toolchain.toml`), Node.js, and `pnpm`.
 
@@ -77,3 +76,9 @@ SQLX_OFFLINE=true cargo run -p quire-app
 - **Tests & lints:** `cargo test --workspace`, `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`
 - **Arch Linux:** a `PKGBUILD` is provided in [`packaging/arch/PKGBUILD`](packaging/arch/PKGBUILD).
 - **macOS bundle script:** `./packaging/macos/bundle.sh native` builds `ui/dist`, compiles the release binary, and outputs `target/bundle/Quire.app`.
+
+---
+
+## Cutting a New Release
+
+Push a version tag (`git tag v0.1.0 && git push --tags`) or trigger the workflow manually from **GitHub Actions → Release → Run workflow**. The release workflow never runs on normal commits or pull requests.
