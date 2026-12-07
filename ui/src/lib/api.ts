@@ -1046,7 +1046,7 @@ export const api = {
         app?.company ?? "Company",
         app?.role ?? "Role"
       );
-      const exportDir = mockStore.settings.export.dir || "~/Documents/Quire";
+      const exportDir = mockStore.settings.export.dir || "~/Downloads";
       return {
         artifact: { ...art },
         exported_path: `${exportDir.replace(/\/$/, "")}/${filename}`,

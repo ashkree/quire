@@ -70,7 +70,7 @@ pub struct IntakeSettings {
 /// Export settings (SPEC 14, SET-1, SET-2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExportSettings {
-    /// Destination directory for exported PDFs (default `<data_dir>/exports`).
+    /// Destination directory for exported PDFs (default: system Downloads folder).
     #[serde(default)]
     pub dir: Option<String>,
     /// Filename pattern for exported PDFs (default `"{full_name} - {company} - {role}.pdf"`).
@@ -92,11 +92,24 @@ impl Default for ExportSettings {
 }
 
 impl ExportSettings {
-    /// Resolve the export directory, falling back to `<data_dir>/exports` if unset (SPEC 14).
+    /// Resolve the default export directory: the system Downloads folder,
+    /// falling back to `~/Downloads` and finally `<data_dir>/exports` if user
+    /// directories cannot be resolved.
+    pub fn default_dir(paths: &QuirePaths) -> PathBuf {
+        if let Some(user_dirs) = directories::UserDirs::new() {
+            if let Some(download_dir) = user_dirs.download_dir() {
+                return download_dir.to_path_buf();
+            }
+            return user_dirs.home_dir().join("Downloads");
+        }
+        paths.data_dir.join("exports")
+    }
+
+    /// Resolve the export directory, falling back to the system Downloads folder if unset (SPEC 14).
     pub fn resolved_dir(&self, paths: &QuirePaths) -> PathBuf {
         match &self.dir {
             Some(d) => PathBuf::from(d),
-            None => paths.data_dir.join("exports"),
+            None => Self::default_dir(paths),
         }
     }
 }
@@ -305,7 +318,10 @@ mod tests {
             settings.export.filename,
             "{full_name} - {company} - {role}.pdf"
         );
-        assert_eq!(settings.export_dir(&paths), paths.data_dir.join("exports"));
+        assert_eq!(
+            settings.export_dir(&paths),
+            ExportSettings::default_dir(&paths)
+        );
     }
 
     #[test]

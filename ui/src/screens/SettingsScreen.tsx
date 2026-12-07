@@ -569,7 +569,7 @@ export function SettingsScreen({
                   <Label htmlFor="set-export-dir">Export Directory</Label>
                   <Input
                     id="set-export-dir"
-                    placeholder="Default: ~/Documents/Quire Exports"
+                    placeholder="Default: ~/Downloads"
                     value={exportDir}
                     onChange={(e) => setExportDir(e.target.value)}
                   />
