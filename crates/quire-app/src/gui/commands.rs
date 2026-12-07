@@ -1,7 +1,7 @@
 //! Tauri v2 IPC command handlers wrapping `quire-core` and `quire-agent` (D-035, INV-1, INV-6).
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -20,7 +20,7 @@ use quire_core::{
     get_default_template, get_entry, get_highlight, get_profile, get_profile_link, get_skill,
     get_template, import_vault_from_toml, list_all_highlights, list_artifacts_for_application,
     list_entries, list_profile_links, list_skills, list_tags,
-    list_templates as core_list_templates, render_preview, resolve,
+    list_templates as core_list_templates, new_id, now_rfc3339, render_preview, resolve,
     set_default_template as core_set_default_template, soft_delete_entry, soft_delete_highlight,
     submit_draft, update_application_status as core_update_application_status, update_entry,
     update_highlight, update_profile, update_profile_link, update_skill, update_template,
@@ -41,6 +41,7 @@ pub struct AppState {
     pub pool: SqlitePool,
     pub paths: QuirePaths,
     active_runs: Arc<Mutex<HashMap<String, (u64, CancellationToken)>>>,
+    wip_lock: Arc<Mutex<()>>,
     next_run_seq: AtomicU64,
 }
 
@@ -50,6 +51,7 @@ impl AppState {
             pool,
             paths,
             active_runs: Arc::new(Mutex::new(HashMap::new())),
+            wip_lock: Arc::new(Mutex::new(())),
             next_run_seq: AtomicU64::new(1),
         }
     }
@@ -268,6 +270,21 @@ pub struct InstallMcpResultDto {
     pub runner: String,
     pub summary: String,
     pub config_path: Option<String>,
+}
+
+/// Work-in-progress Application Kit saved from the 3-step Create flow (task #30).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WipKitDto {
+    pub id: String,
+    pub application_id: Option<String>,
+    pub step: u8,
+    pub company: String,
+    pub role: String,
+    pub source_url: String,
+    pub jd_text: String,
+    pub template_id: Option<String>,
+    pub selection: Option<serde_json::Value>,
+    pub updated_at: String,
 }
 
 // ---------------------------------------------------------------------------
@@ -942,6 +959,148 @@ pub async fn extract_pdf_text(bytes: Vec<u8>) -> Result<String, String> {
 #[tauri::command]
 pub async fn cancel_run(state: State<'_, AppState>, key: String) -> Result<bool, String> {
     Ok(state.cancel(&key))
+}
+
+// ---------------------------------------------------------------------------
+// Work-in-Progress (WIP) Application Kits (task #30)
+// ---------------------------------------------------------------------------
+
+const WIP_KITS_FILENAME: &str = "wip_kits.json";
+
+fn wip_kits_path(data_dir: &Path) -> PathBuf {
+    data_dir.join(WIP_KITS_FILENAME)
+}
+
+fn read_wip_kits_sync(path: &Path) -> Result<Vec<WipKitDto>, String> {
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let raw = std::fs::read_to_string(path)
+        .map_err(|e| format!("Failed to read WIP kits storage: {e}"))?;
+    if raw.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut kits: Vec<WipKitDto> =
+        serde_json::from_str(&raw).map_err(|e| format!("Failed to parse WIP kits storage: {e}"))?;
+    kits.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    Ok(kits)
+}
+
+fn write_wip_kits_atomic_sync(path: &Path, kits: &[WipKitDto]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create data directory for WIP kits: {e}"))?;
+    }
+    let payload = serde_json::to_string_pretty(kits)
+        .map_err(|e| format!("Failed to serialize WIP kits: {e}"))?;
+
+    let tmp_name = format!("wip_kits.{}.tmp", new_id());
+    let tmp_path = path
+        .parent()
+        .map(|p| p.join(&tmp_name))
+        .unwrap_or_else(|| PathBuf::from(&tmp_name));
+
+    std::fs::write(&tmp_path, payload.as_bytes())
+        .map_err(|e| format!("Failed to write temporary WIP kits file: {e}"))?;
+
+    if let Err(err) = std::fs::rename(&tmp_path, path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(format!("Failed to persist WIP kits storage: {err}"));
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn list_wip_kits(state: State<'_, AppState>) -> Result<Vec<WipKitDto>, String> {
+    let path = wip_kits_path(&state.paths.data_dir);
+    let lock = Arc::clone(&state.wip_lock);
+    let kits = tokio::task::spawn_blocking(move || {
+        let _guard = lock
+            .lock()
+            .map_err(|_| "WIP kits lock poisoned".to_string())?;
+        read_wip_kits_sync(&path)
+    })
+    .await
+    .map_err(|e| format!("List WIP kits task failed: {e}"))??;
+
+    tracing::debug!(wip_count = kits.len(), "Listed WIP application kits");
+    Ok(kits)
+}
+
+#[tauri::command]
+pub async fn save_wip_kit(
+    state: State<'_, AppState>,
+    mut kit: WipKitDto,
+) -> Result<WipKitDto, String> {
+    if kit.id.trim().is_empty() {
+        kit.id = new_id();
+    } else {
+        kit.id = kit.id.trim().to_string();
+    }
+    kit.step = kit.step.clamp(1, 3);
+    kit.updated_at = now_rfc3339();
+
+    let path = wip_kits_path(&state.paths.data_dir);
+    let lock = Arc::clone(&state.wip_lock);
+    let saved = kit.clone();
+    let total_wips = tokio::task::spawn_blocking(move || -> Result<usize, String> {
+        let _guard = lock
+            .lock()
+            .map_err(|_| "WIP kits lock poisoned".to_string())?;
+        let mut kits = read_wip_kits_sync(&path)?;
+        if let Some(existing) = kits.iter_mut().find(|k| k.id == kit.id) {
+            *existing = kit;
+        } else {
+            kits.push(kit);
+        }
+        kits.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        write_wip_kits_atomic_sync(&path, &kits)?;
+        Ok(kits.len())
+    })
+    .await
+    .map_err(|e| format!("Save WIP kit task failed: {e}"))??;
+
+    // Never log JD, company, role, or selection text; log only IDs and counts.
+    tracing::debug!(
+        wip_id = %saved.id,
+        step = saved.step,
+        has_selection = saved.selection.is_some(),
+        total_wips,
+        "Saved WIP application kit"
+    );
+
+    Ok(saved)
+}
+
+#[tauri::command]
+pub async fn delete_wip_kit(state: State<'_, AppState>, id: String) -> Result<bool, String> {
+    let target_id = id.trim().to_string();
+    if target_id.is_empty() {
+        return Ok(false);
+    }
+
+    let path = wip_kits_path(&state.paths.data_dir);
+    let lock = Arc::clone(&state.wip_lock);
+    let id_for_task = target_id.clone();
+    let removed = tokio::task::spawn_blocking(move || -> Result<bool, String> {
+        let _guard = lock
+            .lock()
+            .map_err(|_| "WIP kits lock poisoned".to_string())?;
+        let mut kits = read_wip_kits_sync(&path)?;
+        let before = kits.len();
+        kits.retain(|k| k.id != id_for_task);
+        let removed = kits.len() < before;
+        if removed {
+            write_wip_kits_atomic_sync(&path, &kits)?;
+        }
+        Ok(removed)
+    })
+    .await
+    .map_err(|e| format!("Delete WIP kit task failed: {e}"))??;
+
+    tracing::debug!(wip_id = %target_id, removed, "Deleted WIP application kit");
+    Ok(removed)
 }
 
 // ---------------------------------------------------------------------------

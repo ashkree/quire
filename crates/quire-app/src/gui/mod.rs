@@ -154,6 +154,9 @@ pub fn launch_gui(paths: QuirePaths) -> ExitCode {
             commands::check_runners_status,
             commands::get_runner_usage_stats,
             commands::install_mcp_for_runner,
+            commands::list_wip_kits,
+            commands::save_wip_kit,
+            commands::delete_wip_kit,
         ]);
 
     if let Err(err) = builder.run(tauri::generate_context!()) {

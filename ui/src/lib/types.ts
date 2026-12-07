@@ -361,3 +361,16 @@ export interface InstallMcpResult {
   summary: string;
   config_path: string | null;
 }
+
+export interface WipKit {
+  id: string;
+  application_id: string | null;
+  step: 1 | 2 | 3;
+  company: string;
+  role: string;
+  source_url: string;
+  jd_text: string;
+  template_id: string | null;
+  selection: Selection | null;
+  updated_at: string;
+}

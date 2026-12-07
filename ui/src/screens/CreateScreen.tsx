@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  Bookmark,
   Check,
   CheckCircle2,
   Copy,
@@ -17,6 +18,7 @@ import {
   RefreshCw,
   Sparkles,
   Square,
+  Trash2,
   Wand2,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -38,7 +40,10 @@ import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -63,6 +68,7 @@ import type {
   Template,
   VaultBundle,
   Warning,
+  WipKit,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -104,6 +110,12 @@ const STEP_LABELS: ReadonlyArray<{ step: CreateStep; label: string }> = [
   { step: 3, label: "Review & Export" },
 ];
 
+function formatWipLabel(wip: WipKit): string {
+  const parts = [wip.company.trim(), wip.role.trim()].filter(Boolean);
+  const title = parts.length > 0 ? parts.join(" · ") : "Untitled kit";
+  return `WIP · Step ${wip.step} — ${title}`;
+}
+
 export function CreateScreen({
   vault,
   applications,
@@ -119,6 +131,12 @@ export function CreateScreen({
 }: CreateScreenProps) {
   const [subview, setSubview] = useState<"kit" | "templates">("kit");
   const [step, setStep] = useState<CreateStep>(1);
+
+  // Work-in-Progress (WIP) kits state
+  const [wipKits, setWipKits] = useState<WipKit[]>([]);
+  const [activeWipId, setActiveWipId] = useState<string | null>(null);
+  const [isSavingWip, setIsSavingWip] = useState(false);
+  const [isDeletingWip, setIsDeletingWip] = useState(false);
 
   // Step 1 form state (starts fresh/blank by default)
   const [activeAppId, setActiveAppId] = useState<string | null>(null);
@@ -204,6 +222,24 @@ export function CreateScreen({
     }
   }, [initialTemplates, selectedTemplateId, editingTemplateId]);
 
+  // Load saved WIP kits on mount
+  useEffect(() => {
+    let cancelled = false;
+    void api
+      .listWipKits()
+      .then((list) => {
+        if (!cancelled) {
+          setWipKits(list);
+        }
+      })
+      .catch(() => {
+        // Non-fatal if WIP storage is unavailable
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // Handle external resume jump (e.g., Applications -> Open in Create / Review Draft)
   useEffect(() => {
     if (!resumeTarget) return;
@@ -257,6 +293,7 @@ export function CreateScreen({
     if (!app) return;
 
     setSubview("kit");
+    setActiveWipId(null);
     setActiveAppId(app.id);
     setCompany(app.company);
     setRole(app.role);
@@ -353,7 +390,102 @@ export function CreateScreen({
     }
   }
 
+  function loadWipKit(wipId: string) {
+    const wip = wipKits.find((item) => item.id === wipId);
+    if (!wip) return;
+
+    setSubview("kit");
+    setActiveWipId(wip.id);
+    setActiveAppId(wip.application_id ?? null);
+    setCompany(wip.company);
+    setRole(wip.role);
+    setSourceUrl(wip.source_url);
+    setJdText(wip.jd_text);
+    setAiNote("");
+    if (wip.template_id) {
+      setSelectedTemplateId(wip.template_id);
+    }
+    setSelection(
+      wip.selection ?? buildDefaultSelection(vault, wip.company, wip.role)
+    );
+    setWarnings([]);
+    setActiveArtifactId(null);
+    setDraftDirty(true);
+    setFinalisedFilename(null);
+    setPreviewPngs([]);
+    setPreviewPageCount(null);
+    setPreviewError(null);
+    setStep2ExactPageCount(null);
+    setStep2PageCheckStale(false);
+    setStep(wip.step);
+    toast.success(`Resumed ${formatWipLabel(wip)}`);
+  }
+
+  async function handleSaveWip() {
+    if (
+      step === 1 &&
+      !company.trim() &&
+      !role.trim() &&
+      !sourceUrl.trim() &&
+      !jdText.trim()
+    ) {
+      toast.error(
+        "Add a company, role, URL, or job description before saving WIP."
+      );
+      return;
+    }
+
+    setIsSavingWip(true);
+    try {
+      const existingWip = activeWipId
+        ? wipKits.find((w) => w.id === activeWipId)
+        : undefined;
+      const payload: WipKit = {
+        id: activeWipId ?? "",
+        application_id: activeAppId,
+        step,
+        company: company.trim(),
+        role: role.trim(),
+        source_url: sourceUrl.trim(),
+        jd_text: jdText,
+        template_id: selectedTemplateId || null,
+        selection: step >= 2 ? selection : (existingWip?.selection ?? null),
+        updated_at: "",
+      };
+      const saved = await api.saveWipKit(payload);
+      setActiveWipId(saved.id);
+      setWipKits((prev) => [saved, ...prev.filter((w) => w.id !== saved.id)]);
+      onRecordActivity("Saved WIP kit", formatWipLabel(saved), "create");
+      toast.success("Saved Work in Progress");
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to save Work in Progress"
+      );
+    } finally {
+      setIsSavingWip(false);
+    }
+  }
+
+  async function handleDiscardActiveWip() {
+    if (!activeWipId) return;
+    const targetId = activeWipId;
+    setIsDeletingWip(true);
+    try {
+      await api.deleteWipKit(targetId);
+      setWipKits((prev) => prev.filter((w) => w.id !== targetId));
+      setActiveWipId(null);
+      toast.success("Discarded saved WIP");
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to discard saved WIP"
+      );
+    } finally {
+      setIsDeletingWip(false);
+    }
+  }
+
   function resetToFreshKit() {
+    setActiveWipId(null);
     setActiveAppId(null);
     setActiveArtifactId(null);
     setDraftDirty(true);
@@ -845,6 +977,26 @@ export function CreateScreen({
       await api.updateApplicationStatus(appId, "sent");
       await onApplicationsRefresh();
 
+      // Auto-clear any matching WIP kit once finalised
+      const wipIdsToClear = new Set<string>();
+      if (activeWipId) wipIdsToClear.add(activeWipId);
+      for (const w of wipKits) {
+        if (w.application_id && w.application_id === appId) {
+          wipIdsToClear.add(w.id);
+        }
+      }
+      if (wipIdsToClear.size > 0) {
+        for (const wipId of wipIdsToClear) {
+          try {
+            await api.deleteWipKit(wipId);
+          } catch {
+            // Non-fatal: finalisation already succeeded
+          }
+        }
+        setWipKits((prev) => prev.filter((w) => !wipIdsToClear.has(w.id)));
+        setActiveWipId(null);
+      }
+
       const fallbackFilename = formatExportFilename(
         settings?.export.filename ?? "{full_name} - {company} - {role}.pdf",
         vault?.profile ?? null,
@@ -1133,27 +1285,75 @@ export function CreateScreen({
 
         <div className="flex flex-wrap items-center gap-2.5">
           <Select
-            value={activeAppId ?? ""}
+            value={
+              activeWipId
+                ? `wip:${activeWipId}`
+                : activeAppId
+                  ? `app:${activeAppId}`
+                  : ""
+            }
             onValueChange={(val) => {
               if (val === "__new__") {
                 resetToFreshKit();
-              } else {
-                void loadExistingApplication(val);
+              } else if (val.startsWith("wip:")) {
+                loadWipKit(val.slice(4));
+              } else if (val.startsWith("app:")) {
+                void loadExistingApplication(val.slice(4));
               }
             }}
           >
-            <SelectTrigger className="h-9 w-[230px] rounded-full bg-card text-xs">
+            <SelectTrigger className="h-9 w-[250px] rounded-full bg-card text-xs">
               <SelectValue placeholder="Resume existing…" />
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="__new__">+ Start fresh kit</SelectItem>
-              {applications.map((app) => (
-                <SelectItem key={app.id} value={app.id}>
-                  {app.company} — {app.role}
-                </SelectItem>
-              ))}
+              {wipKits.length > 0 && (
+                <>
+                  <SelectSeparator />
+                  <SelectGroup>
+                    <SelectLabel>Work in Progress</SelectLabel>
+                    {wipKits.map((wip) => (
+                      <SelectItem key={wip.id} value={`wip:${wip.id}`}>
+                        {formatWipLabel(wip)}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </>
+              )}
+              {applications.length > 0 && (
+                <>
+                  <SelectSeparator />
+                  <SelectGroup>
+                    <SelectLabel>Applications</SelectLabel>
+                    {applications.map((app) => (
+                      <SelectItem key={app.id} value={`app:${app.id}`}>
+                        {app.company} — {app.role}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </>
+              )}
             </SelectContent>
           </Select>
+
+          {activeWipId && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="rounded-full text-xs text-muted-foreground hover:text-destructive"
+              disabled={isDeletingWip}
+              onClick={() => void handleDiscardActiveWip()}
+              title="Remove this saved Work in Progress entry"
+            >
+              {isDeletingWip ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <Trash2 className="size-3.5" />
+              )}
+              Discard WIP
+            </Button>
+          )}
 
           <Button
             variant="outline"
@@ -1360,7 +1560,7 @@ export function CreateScreen({
               <span className="text-xs text-muted-foreground">
                 Next: curate verbatim highlights &amp; outreach email.
               </span>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {isSelecting && (
                   <Button
                     type="button"
@@ -1374,6 +1574,20 @@ export function CreateScreen({
                     Cancel
                   </Button>
                 )}
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="rounded-full"
+                  disabled={isSavingWip}
+                  onClick={() => void handleSaveWip()}
+                >
+                  {isSavingWip ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : (
+                    <Bookmark className="size-3.5" />
+                  )}
+                  Save WIP
+                </Button>
                 <Button
                   disabled={isSelecting || !company.trim() || !role.trim()}
                   onClick={() => void handleContinueToContent()}
@@ -1885,16 +2099,32 @@ export function CreateScreen({
                 <ArrowLeft className="size-4" />
                 Back to Details
               </Button>
-              <Button
-                disabled={isRenderingPreview}
-                onClick={() => void handleApproveAndPreview()}
-              >
-                {isRenderingPreview && (
-                  <Loader2 className="size-4 animate-spin" />
-                )}
-                Approve &amp; Preview
-                <ArrowRight className="size-4" />
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="rounded-full"
+                  disabled={isSavingWip}
+                  onClick={() => void handleSaveWip()}
+                >
+                  {isSavingWip ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : (
+                    <Bookmark className="size-3.5" />
+                  )}
+                  Save WIP
+                </Button>
+                <Button
+                  disabled={isRenderingPreview}
+                  onClick={() => void handleApproveAndPreview()}
+                >
+                  {isRenderingPreview && (
+                    <Loader2 className="size-4 animate-spin" />
+                  )}
+                  Approve &amp; Preview
+                  <ArrowRight className="size-4" />
+                </Button>
+              </div>
             </CardFooter>
           </Card>
 

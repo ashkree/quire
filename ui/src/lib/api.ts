@@ -35,6 +35,7 @@ import type {
   Template,
   VaultBundle,
   Warning,
+  WipKit,
 } from "./types";
 
 /**
@@ -73,6 +74,32 @@ function normalizeSlug(input: string): string {
     .replace(/[^a-z0-9-]/g, "")
     .replace(/-+/g, "-")
     .replace(/^-|-$/g, "");
+}
+
+const WIP_STORAGE_KEY = "quire_wip_kits_v1";
+
+function readMockWipKits(): WipKit[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(WIP_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return (parsed as WipKit[])
+      .slice()
+      .sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || ""));
+  } catch {
+    return [];
+  }
+}
+
+function writeMockWipKits(kits: WipKit[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(WIP_STORAGE_KEY, JSON.stringify(kits));
+  } catch {
+    // Ignore storage quota or private-mode errors in browser preview
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1067,6 +1094,42 @@ export const api = {
 
   async cancelRun(key: CancelRunKey): Promise<boolean> {
     return callBackend("cancel_run", { key }, () => true);
+  },
+
+  // Work-in-Progress (WIP) Application Kits
+  async listWipKits(): Promise<WipKit[]> {
+    return callBackend("list_wip_kits", undefined, () => readMockWipKits());
+  },
+
+  async saveWipKit(kit: WipKit): Promise<WipKit> {
+    return callBackend("save_wip_kit", { kit }, () => {
+      const saved: WipKit = {
+        ...kit,
+        id: kit.id.trim() || mockId("wip"),
+        step: (kit.step === 1 || kit.step === 2 || kit.step === 3
+          ? kit.step
+          : 1) as 1 | 2 | 3,
+        updated_at: nowIso(),
+      };
+      const existing = readMockWipKits().filter((item) => item.id !== saved.id);
+      const next = [saved, ...existing].sort((a, b) =>
+        (b.updated_at || "").localeCompare(a.updated_at || "")
+      );
+      writeMockWipKits(next);
+      return { ...saved };
+    });
+  },
+
+  async deleteWipKit(id: string): Promise<boolean> {
+    return callBackend("delete_wip_kit", { id }, () => {
+      const target = id.trim();
+      if (!target) return false;
+      const existing = readMockWipKits();
+      const next = existing.filter((item) => item.id !== target);
+      if (next.length === existing.length) return false;
+      writeMockWipKits(next);
+      return true;
+    });
   },
 
   // Diagnostics & Runner Health / Usage
