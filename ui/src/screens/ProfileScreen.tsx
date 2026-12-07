@@ -41,6 +41,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
 import {
+  formatMonth,
   formatMonthRange,
   isSafeHref,
 } from "@/lib/cv-helpers";
@@ -65,6 +66,264 @@ const ENTRY_KINDS: readonly EntryKind[] = [
   "education",
   "certification",
 ];
+
+interface EntryFieldSpec {
+  visible: boolean;
+  required: boolean;
+  label: string;
+  placeholder: string;
+}
+
+interface EntryKindFieldConfig {
+  label: string;
+  title: EntryFieldSpec;
+  organisation: EntryFieldSpec;
+  location: EntryFieldSpec;
+  url: EntryFieldSpec;
+  start_month: EntryFieldSpec;
+  end_month: EntryFieldSpec;
+  description: EntryFieldSpec;
+}
+
+const ENTRY_KIND_FIELD_CONFIG: Record<EntryKind, EntryKindFieldConfig> = {
+  experience: {
+    label: "Experience",
+    title: {
+      visible: true,
+      required: true,
+      label: "Title / Role",
+      placeholder: "e.g. Staff Systems Engineer",
+    },
+    organisation: {
+      visible: true,
+      required: true, // DB-7
+      label: "Organisation",
+      placeholder: "e.g. Northbridge Telemetry",
+    },
+    location: {
+      visible: true,
+      required: false,
+      label: "Location",
+      placeholder: "e.g. Edinburgh / Remote",
+    },
+    url: {
+      visible: false,
+      required: false,
+      label: "URL",
+      placeholder: "",
+    },
+    start_month: {
+      visible: true,
+      required: true, // DB-7
+      label: "Start Month (YYYY-MM)",
+      placeholder: "2022-04",
+    },
+    end_month: {
+      visible: true,
+      required: false,
+      label: "End Month (blank = Present)",
+      placeholder: "Present",
+    },
+    description: {
+      visible: true,
+      required: false,
+      label: "Summary",
+      placeholder: "Optional concise role overview…",
+    },
+  },
+  education: {
+    label: "Education",
+    title: {
+      visible: true,
+      required: true,
+      label: "Degree / Title",
+      placeholder: "e.g. MEng Computer Science",
+    },
+    organisation: {
+      visible: true,
+      required: true, // DB-7
+      label: "Institution",
+      placeholder: "e.g. University of Edinburgh",
+    },
+    location: {
+      visible: true,
+      required: false,
+      label: "Location",
+      placeholder: "e.g. Edinburgh, UK",
+    },
+    url: {
+      visible: false,
+      required: false,
+      label: "URL",
+      placeholder: "",
+    },
+    start_month: {
+      visible: true,
+      required: false,
+      label: "Start Month (YYYY-MM)",
+      placeholder: "2014-09",
+    },
+    end_month: {
+      visible: true,
+      required: false,
+      label: "End Month (YYYY-MM)",
+      placeholder: "2018-06",
+    },
+    description: {
+      visible: true,
+      required: false,
+      label: "Summary",
+      placeholder: "Optional honours, thesis, or focus…",
+    },
+  },
+  project: {
+    label: "Project",
+    title: {
+      visible: true,
+      required: true,
+      label: "Project Name",
+      placeholder: "e.g. Local-First CV Engine",
+    },
+    organisation: {
+      visible: false,
+      required: false,
+      label: "Organisation",
+      placeholder: "",
+    },
+    location: {
+      visible: false,
+      required: false,
+      label: "Location",
+      placeholder: "",
+    },
+    url: {
+      visible: true,
+      required: false,
+      label: "URL / Repo",
+      placeholder: "https://github.com/...",
+    },
+    start_month: {
+      visible: true,
+      required: false,
+      label: "Start Month (optional)",
+      placeholder: "2024-01",
+    },
+    end_month: {
+      visible: true,
+      required: false,
+      label: "End Month (optional)",
+      placeholder: "Present",
+    },
+    description: {
+      visible: true,
+      required: false,
+      label: "Summary",
+      placeholder: "Optional concise project summary or stack…",
+    },
+  },
+  certification: {
+    label: "Certification",
+    title: {
+      visible: true,
+      required: true,
+      label: "Certification Name",
+      placeholder: "e.g. AWS Solutions Architect",
+    },
+    organisation: {
+      visible: true,
+      required: false,
+      label: "Issuer",
+      placeholder: "e.g. Amazon Web Services",
+    },
+    location: {
+      visible: false,
+      required: false,
+      label: "Location",
+      placeholder: "",
+    },
+    url: {
+      visible: true,
+      required: false,
+      label: "Credential URL",
+      placeholder: "https://...",
+    },
+    start_month: {
+      visible: true,
+      required: false,
+      label: "Award Date (YYYY-MM)",
+      placeholder: "2024-06",
+    },
+    end_month: {
+      visible: false,
+      required: false,
+      label: "End Month",
+      placeholder: "",
+    },
+    description: {
+      visible: true,
+      required: false,
+      label: "Summary",
+      placeholder: "Optional credential notes or scope…",
+    },
+  },
+};
+
+function isValidYearMonth(value: string): boolean {
+  return /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
+}
+
+function validateEntryFields(
+  kind: EntryKind,
+  values: {
+    title: string;
+    organisation: string;
+    start_month: string;
+    end_month: string;
+  }
+): string | null {
+  const cfg = ENTRY_KIND_FIELD_CONFIG[kind];
+  if (!values.title) {
+    return `${cfg.title.label} is required.`;
+  }
+  // DB-7: experience requires organisation and start_month; education requires organisation
+  if (cfg.organisation.visible && cfg.organisation.required && !values.organisation) {
+    return `${cfg.organisation.label} is required for ${cfg.label.toLowerCase()} entries.`;
+  }
+  if (cfg.start_month.visible && cfg.start_month.required && !values.start_month) {
+    return `${cfg.start_month.label} is required for ${cfg.label.toLowerCase()} entries.`;
+  }
+  // DB-8: month format (YYYY-MM) and end_month >= start_month
+  if (cfg.start_month.visible && values.start_month && !isValidYearMonth(values.start_month)) {
+    return `${cfg.start_month.label} must use YYYY-MM format (e.g. 2024-06).`;
+  }
+  if (cfg.end_month.visible && values.end_month && !isValidYearMonth(values.end_month)) {
+    return `${cfg.end_month.label} must use YYYY-MM format (e.g. 2025-03).`;
+  }
+  if (
+    cfg.start_month.visible &&
+    cfg.end_month.visible &&
+    values.start_month &&
+    values.end_month &&
+    values.end_month < values.start_month
+  ) {
+    return "End month cannot be before start month.";
+  }
+  return null;
+}
+
+function formatEntryDate(entry: Entry): string {
+  if (entry.kind === "certification") {
+    return entry.start_month ? formatMonth(entry.start_month) : "";
+  }
+  if (entry.start_month && entry.end_month && entry.start_month === entry.end_month) {
+    return formatMonth(entry.start_month);
+  }
+  return formatMonthRange(entry.start_month, entry.end_month);
+}
+
+function formatCompactUrl(url: string): string {
+  return url.trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+}
 
 export function ProfileScreen({
   vault,
@@ -92,6 +351,7 @@ export function ProfileScreen({
   const [entryTitle, setEntryTitle] = useState("");
   const [entryOrg, setEntryOrg] = useState("");
   const [entryLocation, setEntryLocation] = useState("");
+  const [entryUrl, setEntryUrl] = useState("");
   const [entryStart, setEntryStart] = useState("");
   const [entryEnd, setEntryEnd] = useState("");
   const [entryDesc, setEntryDesc] = useState("");
@@ -99,6 +359,7 @@ export function ProfileScreen({
   const [highlightDrafts, setHighlightDrafts] = useState<
     Record<string, string>
   >({});
+  const entryFieldConfig = ENTRY_KIND_FIELD_CONFIG[entryKind];
 
   // Skills form
   const [skillName, setSkillName] = useState("");
@@ -206,6 +467,7 @@ export function ProfileScreen({
     setEntryTitle(entry.title);
     setEntryOrg(entry.organisation ?? "");
     setEntryLocation(entry.location ?? "");
+    setEntryUrl(entry.url ?? "");
     setEntryStart(entry.start_month ?? "");
     setEntryEnd(entry.end_month ?? "");
     setEntryDesc(entry.description ?? "");
@@ -217,32 +479,50 @@ export function ProfileScreen({
     setEntryTitle("");
     setEntryOrg("");
     setEntryLocation("");
+    setEntryUrl("");
     setEntryStart("");
     setEntryEnd("");
     setEntryDesc("");
   }
 
   async function handleSaveEntry() {
-    if (!entryTitle.trim()) {
-      toast.error("Entry title is required.");
+    const cfg = ENTRY_KIND_FIELD_CONFIG[entryKind];
+    const trimmedTitle = entryTitle.trim();
+    const trimmedOrg = cfg.organisation.visible ? entryOrg.trim() : "";
+    const trimmedLocation = cfg.location.visible ? entryLocation.trim() : "";
+    const trimmedUrl = cfg.url.visible ? entryUrl.trim() : "";
+    const trimmedStart = cfg.start_month.visible ? entryStart.trim() : "";
+    const trimmedEnd = cfg.end_month.visible ? entryEnd.trim() : "";
+    const trimmedDesc = cfg.description.visible ? entryDesc.trim() : "";
+
+    const validationError = validateEntryFields(entryKind, {
+      title: trimmedTitle,
+      organisation: trimmedOrg,
+      start_month: trimmedStart,
+      end_month: trimmedEnd,
+    });
+    if (validationError) {
+      toast.error(validationError);
       return;
     }
+
     setIsSavingEntry(true);
     try {
       await api.upsertEntry({
         id: editingEntryId,
         kind: entryKind,
-        title: entryTitle.trim(),
-        organisation: entryOrg.trim() || null,
-        location: entryLocation.trim() || null,
-        start_month: entryStart.trim() || null,
-        end_month: entryEnd.trim() || null,
-        description: entryDesc.trim() || null,
+        title: trimmedTitle,
+        organisation: trimmedOrg || null,
+        location: trimmedLocation || null,
+        url: trimmedUrl || null,
+        start_month: trimmedStart || null,
+        end_month: trimmedEnd || null,
+        description: trimmedDesc || null,
       });
       await onVaultRefresh();
       onRecordActivity(
         editingEntryId ? "Updated entry" : "Added entry",
-        entryTitle.trim(),
+        trimmedTitle,
         "profile"
       );
       toast.success(editingEntryId ? "Entry updated" : "Entry added");
@@ -690,75 +970,153 @@ export function ProfileScreen({
               <CardContent className="flex flex-col gap-3.5">
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div className="flex flex-col gap-1.5">
-                    <Label>Kind</Label>
+                    <Label htmlFor="entry-kind">Kind</Label>
                     <Select
                       value={entryKind}
-                      onValueChange={(v) => setEntryKind(v as EntryKind)}
+                      onValueChange={(v) => {
+                        const nextKind = v as EntryKind;
+                        setEntryKind(nextKind);
+                        if (!editingEntryId) {
+                          const nextCfg = ENTRY_KIND_FIELD_CONFIG[nextKind];
+                          if (!nextCfg.organisation.visible) setEntryOrg("");
+                          if (!nextCfg.location.visible) setEntryLocation("");
+                          if (!nextCfg.url.visible) setEntryUrl("");
+                          if (!nextCfg.start_month.visible) setEntryStart("");
+                          if (!nextCfg.end_month.visible) setEntryEnd("");
+                        }
+                      }}
                     >
-                      <SelectTrigger>
+                      <SelectTrigger id="entry-kind">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
                         {ENTRY_KINDS.map((k) => (
                           <SelectItem key={k} value={k}>
-                            {k}
+                            {ENTRY_KIND_FIELD_CONFIG[k].label}
                           </SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
                   </div>
                   <div className="flex flex-col gap-1.5 sm:col-span-2">
-                    <Label>Title</Label>
+                    <Label htmlFor="entry-title">
+                      {entryFieldConfig.title.label}
+                      {entryFieldConfig.title.required && (
+                        <span className="ml-0.5 text-destructive" aria-hidden="true">
+                          *
+                        </span>
+                      )}
+                    </Label>
                     <Input
-                      placeholder="e.g. Staff Systems Engineer"
+                      id="entry-title"
+                      required={entryFieldConfig.title.required}
+                      placeholder={entryFieldConfig.title.placeholder}
                       value={entryTitle}
                       onChange={(e) => setEntryTitle(e.target.value)}
                     />
                   </div>
                 </div>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div className="flex flex-col gap-1.5">
-                    <Label>Organisation</Label>
-                    <Input
-                      placeholder="e.g. Northbridge Telemetry"
-                      value={entryOrg}
-                      onChange={(e) => setEntryOrg(e.target.value)}
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    <Label>Location</Label>
-                    <Input
-                      placeholder="e.g. Edinburgh / Remote"
-                      value={entryLocation}
-                      onChange={(e) => setEntryLocation(e.target.value)}
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    <Label>Start Month (YYYY-MM)</Label>
-                    <Input
-                      placeholder="2022-04"
-                      value={entryStart}
-                      onChange={(e) => setEntryStart(e.target.value)}
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    <Label>End Month (YYYY-MM or blank)</Label>
-                    <Input
-                      placeholder="Present"
-                      value={entryEnd}
-                      onChange={(e) => setEntryEnd(e.target.value)}
-                    />
-                  </div>
+                  {entryFieldConfig.organisation.visible && (
+                    <div className="flex flex-col gap-1.5">
+                      <Label htmlFor="entry-org">
+                        {entryFieldConfig.organisation.label}
+                        {entryFieldConfig.organisation.required && (
+                          <span className="ml-0.5 text-destructive" aria-hidden="true">
+                            *
+                          </span>
+                        )}
+                      </Label>
+                      <Input
+                        id="entry-org"
+                        required={entryFieldConfig.organisation.required}
+                        placeholder={entryFieldConfig.organisation.placeholder}
+                        value={entryOrg}
+                        onChange={(e) => setEntryOrg(e.target.value)}
+                      />
+                    </div>
+                  )}
+                  {entryFieldConfig.location.visible && (
+                    <div className="flex flex-col gap-1.5">
+                      <Label htmlFor="entry-location">
+                        {entryFieldConfig.location.label}
+                      </Label>
+                      <Input
+                        id="entry-location"
+                        placeholder={entryFieldConfig.location.placeholder}
+                        value={entryLocation}
+                        onChange={(e) => setEntryLocation(e.target.value)}
+                      />
+                    </div>
+                  )}
+                  {entryFieldConfig.url.visible && (
+                    <div
+                      className={cn(
+                        "flex flex-col gap-1.5",
+                        !entryFieldConfig.organisation.visible &&
+                          !entryFieldConfig.location.visible &&
+                          "sm:col-span-2"
+                      )}
+                    >
+                      <Label htmlFor="entry-url">
+                        {entryFieldConfig.url.label}
+                      </Label>
+                      <Input
+                        id="entry-url"
+                        type="url"
+                        placeholder={entryFieldConfig.url.placeholder}
+                        value={entryUrl}
+                        onChange={(e) => setEntryUrl(e.target.value)}
+                      />
+                    </div>
+                  )}
+                  {entryFieldConfig.start_month.visible && (
+                    <div className="flex flex-col gap-1.5">
+                      <Label htmlFor="entry-start">
+                        {entryFieldConfig.start_month.label}
+                        {entryFieldConfig.start_month.required && (
+                          <span className="ml-0.5 text-destructive" aria-hidden="true">
+                            *
+                          </span>
+                        )}
+                      </Label>
+                      <Input
+                        id="entry-start"
+                        required={entryFieldConfig.start_month.required}
+                        placeholder={entryFieldConfig.start_month.placeholder}
+                        value={entryStart}
+                        onChange={(e) => setEntryStart(e.target.value)}
+                      />
+                    </div>
+                  )}
+                  {entryFieldConfig.end_month.visible && (
+                    <div className="flex flex-col gap-1.5">
+                      <Label htmlFor="entry-end">
+                        {entryFieldConfig.end_month.label}
+                      </Label>
+                      <Input
+                        id="entry-end"
+                        placeholder={entryFieldConfig.end_month.placeholder}
+                        value={entryEnd}
+                        onChange={(e) => setEntryEnd(e.target.value)}
+                      />
+                    </div>
+                  )}
                 </div>
-                <div className="flex flex-col gap-1.5">
-                  <Label>Description</Label>
-                  <Textarea
-                    rows={2}
-                    placeholder="Optional concise role overview…"
-                    value={entryDesc}
-                    onChange={(e) => setEntryDesc(e.target.value)}
-                  />
-                </div>
+                {entryFieldConfig.description.visible && (
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor="entry-desc">
+                      {entryFieldConfig.description.label}
+                    </Label>
+                    <Textarea
+                      id="entry-desc"
+                      rows={2}
+                      placeholder={entryFieldConfig.description.placeholder}
+                      value={entryDesc}
+                      onChange={(e) => setEntryDesc(e.target.value)}
+                    />
+                  </div>
+                )}
               </CardContent>
               <CardFooter className="justify-end gap-2 border-t border-border/70 pt-4">
                 {editingEntryId && (
@@ -785,18 +1143,52 @@ export function ProfileScreen({
               const entryHighlights = activeHighlights.filter(
                 (h) => h.entry_id === entry.id
               );
+              const kindCfg = ENTRY_KIND_FIELD_CONFIG[entry.kind];
+              const dateLabel = formatEntryDate(entry);
+              const metaParts = [
+                kindCfg.organisation.visible && entry.organisation
+                  ? entry.organisation
+                  : null,
+                kindCfg.location.visible && entry.location
+                  ? entry.location
+                  : null,
+                dateLabel || null,
+              ].filter((part): part is string => Boolean(part));
               return (
                 <Card key={entry.id}>
                   <CardHeader className="flex flex-row items-start justify-between gap-3">
-                    <div>
+                    <div className="min-w-0 flex flex-col gap-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <CardTitle>{entry.title}</CardTitle>
-                        <Badge variant="secondary">{entry.kind}</Badge>
+                        <Badge variant="secondary">{kindCfg.label}</Badge>
                       </div>
-                      <CardDescription>
-                        {entry.organisation ? `${entry.organisation} · ` : ""}
-                        {formatMonthRange(entry.start_month, entry.end_month)}
-                      </CardDescription>
+                      {(metaParts.length > 0 || entry.url) && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          {metaParts.length > 0 && (
+                            <CardDescription>
+                              {metaParts.join(" · ")}
+                            </CardDescription>
+                          )}
+                          {entry.url &&
+                            (isSafeHref(entry.url) ? (
+                              <a
+                                href={entry.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex max-w-full items-center gap-1 rounded-full border border-border bg-secondary/70 px-2.5 py-0.5 font-mono text-[11px] text-[var(--accent-text)] transition-colors hover:bg-muted hover:underline"
+                              >
+                                <span className="truncate">
+                                  {formatCompactUrl(entry.url)}
+                                </span>
+                                <ExternalLink className="size-3 shrink-0" />
+                              </a>
+                            ) : (
+                              <span className="inline-flex max-w-full items-center rounded-full border border-border bg-secondary/70 px-2.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+                                <span className="truncate">{entry.url}</span>
+                              </span>
+                            ))}
+                        </div>
+                      )}
                     </div>
                     <div className="flex items-center gap-1.5">
                       <Button
