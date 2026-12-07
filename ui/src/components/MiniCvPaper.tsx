@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import type { Selection, Template, VaultBundle } from "@/lib/types";
 import {
   formatMonthRange,
@@ -5,11 +6,17 @@ import {
 } from "@/lib/cv-helpers";
 import { cn } from "@/lib/utils";
 
+// A4 aspect ratio (297mm / 210mm) matching embedded Typst templates (`paper: "a4"`).
+const A4_HEIGHT_TO_WIDTH = 297 / 210;
+const PAGE_OVERFLOW_TOLERANCE_PX = 18;
+
 interface MiniCvPaperProps {
   vault: VaultBundle | null;
   selection: Selection;
   template?: Template | null;
   compact?: boolean;
+  showPageBreaks?: boolean;
+  onApproxPageCountChange?: (pages: number) => void;
   className?: string;
 }
 
@@ -24,8 +31,16 @@ export function MiniCvPaper({
   selection,
   template,
   compact = false,
+  showPageBreaks = true,
+  onApproxPageCountChange,
   className,
 }: MiniCvPaperProps) {
+  const sheetRef = useRef<HTMLDivElement | null>(null);
+  const [sheetMetrics, setSheetMetrics] = useState<{
+    pageHeight: number;
+    approxPages: number;
+  }>({ pageHeight: 560, approxPages: 1 });
+
   const profile = vault?.profile ?? null;
   const resolvedEntries = groupEntriesWithHighlights(vault, selection);
   const selectedSkills = (vault?.skills ?? []).filter((s) =>
@@ -37,14 +52,73 @@ export function MiniCvPaper({
 
   const isTwoPage = (template?.page_target ?? 1) >= 2;
 
+  useEffect(() => {
+    const el = sheetRef.current;
+    if (!el) return;
+
+    const measure = () => {
+      const width = el.clientWidth;
+      const height = el.scrollHeight;
+      if (width <= 0 || height <= 0) return;
+
+      const pageHeight = Math.max(
+        compact ? 460 : 560,
+        Math.round(width * A4_HEIGHT_TO_WIDTH)
+      );
+      const effectiveHeight = Math.max(0, height - PAGE_OVERFLOW_TOLERANCE_PX);
+      const approxPages = Math.max(1, Math.ceil(effectiveHeight / pageHeight));
+
+      setSheetMetrics((prev) =>
+        prev.pageHeight === pageHeight && prev.approxPages === approxPages
+          ? prev
+          : { pageHeight, approxPages }
+      );
+    };
+
+    measure();
+
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [compact, selection, template?.page_target, vault]);
+
+  useEffect(() => {
+    onApproxPageCountChange?.(sheetMetrics.approxPages);
+  }, [onApproxPageCountChange, sheetMetrics.approxPages]);
+
+  const breakPageNumbers =
+    showPageBreaks && sheetMetrics.approxPages > 1
+      ? Array.from({ length: sheetMetrics.approxPages - 1 }, (_, i) => i + 2)
+      : [];
+
   return (
     <div
+      ref={sheetRef}
       className={cn(
-        "rounded-md border border-border bg-[var(--paper-soft)] text-foreground shadow-[0_8px_28px_rgba(48,47,44,0.09),0_1px_3px_rgba(48,47,44,0.05)]",
-        compact ? "p-5 text-[11px] leading-[1.45]" : "p-7 text-[12px] leading-[1.5]",
+        "relative rounded-md border border-border bg-[var(--paper-soft)] text-foreground shadow-[0_8px_28px_rgba(48,47,44,0.09),0_1px_3px_rgba(48,47,44,0.05)]",
+        compact
+          ? "p-5 text-[11px] leading-[1.45]"
+          : "p-7 text-[12px] leading-[1.5]",
         className
       )}
     >
+      {/* Approximate A4 page-break indicators when content exceeds ~1 page */}
+      {breakPageNumbers.map((pageNum) => (
+        <div
+          key={pageNum}
+          aria-hidden="true"
+          style={{ top: `${(pageNum - 1) * sheetMetrics.pageHeight}px` }}
+          className="pointer-events-none absolute inset-x-0 z-10 flex -translate-y-1/2 items-center gap-2 px-2"
+        >
+          <div className="h-px flex-1 border-t-2 border-dashed border-[var(--warning)]/70" />
+          <span className="rounded-full border border-[var(--warning-border)] bg-[var(--warning-bg)] px-2.5 py-0.5 font-mono text-[9.5px] font-semibold tracking-tight text-[var(--warning-text)] shadow-xs">
+            Page {pageNum} break (approx.)
+          </span>
+          <div className="h-px flex-1 border-t-2 border-dashed border-[var(--warning)]/70" />
+        </div>
+      ))}
+
       {/* Header */}
       <div className="border-b border-border/90 pb-3">
         <div className="flex items-baseline justify-between gap-2">
@@ -99,7 +173,12 @@ export function MiniCvPaper({
             Toggle entries and highlights on the left to populate your CV.
           </p>
         ) : (
-          <div className={cn("mt-1.5 flex flex-col", isTwoPage ? "gap-3.5" : "gap-2.5")}>
+          <div
+            className={cn(
+              "mt-1.5 flex flex-col",
+              isTwoPage ? "gap-3.5" : "gap-2.5"
+            )}
+          >
             {resolvedEntries.map(({ entry, highlights }) => (
               <div key={entry.id}>
                 <div className="flex items-baseline justify-between gap-2">

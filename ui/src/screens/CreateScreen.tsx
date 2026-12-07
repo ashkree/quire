@@ -14,6 +14,7 @@ import {
   Loader2,
   Mail,
   Plus,
+  RefreshCw,
   Sparkles,
   Square,
   Wand2,
@@ -43,7 +44,7 @@ import {
 } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
-import { api } from "@/lib/api";
+import { api, isTauri } from "@/lib/api";
 import {
   buildDefaultSelection,
   detectMatchingSkills,
@@ -153,7 +154,15 @@ export function CreateScreen({
       ""
   );
   const [previewPngs, setPreviewPngs] = useState<string[]>([]);
+  const [previewPageCount, setPreviewPageCount] = useState<number | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const [isRenderingPreview, setIsRenderingPreview] = useState(false);
+  const [approxStep2Pages, setApproxStep2Pages] = useState<number>(1);
+  const [step2ExactPageCount, setStep2ExactPageCount] = useState<number | null>(
+    null
+  );
+  const [step2PageCheckStale, setStep2PageCheckStale] = useState(false);
+  const [isCheckingStep2Pages, setIsCheckingStep2Pages] = useState(false);
   const [activeArtifactId, setActiveArtifactId] = useState<string | null>(null);
   const [draftDirty, setDraftDirty] = useState(true);
   const [isFinalising, setIsFinalising] = useState(false);
@@ -161,10 +170,12 @@ export function CreateScreen({
     null
   );
 
-  // Cancellation sequence guards for in-flight AI runs
+  // Cancellation & race sequence guards for in-flight AI / preview runs
   const extractSeqRef = useRef(0);
   const selectSeqRef = useRef(0);
   const tweakSeqRef = useRef(0);
+  const previewSeqRef = useRef(0);
+  const step2CheckSeqRef = useRef(0);
 
   // Templates editor subview state
   const [editingTemplateId, setEditingTemplateId] = useState<string>(
@@ -253,6 +264,10 @@ export function CreateScreen({
     setJdText(app.jd_text);
     setFinalisedFilename(null);
     setPreviewPngs([]);
+    setPreviewPageCount(null);
+    setPreviewError(null);
+    setStep2ExactPageCount(null);
+    setStep2PageCheckStale(false);
 
     try {
       const artifacts = await api.listArtifacts(app.id);
@@ -262,17 +277,16 @@ export function CreateScreen({
 
       if (latest) {
         const parsed = parseSelectionJson(latest.selection_json);
-        if (parsed) {
-          setSelection(parsed);
-        } else {
-          setSelection(buildDefaultSelection(vault, app.company, app.role));
-        }
+        const resolvedSelection =
+          parsed ?? buildDefaultSelection(vault, app.company, app.role);
+        setSelection(resolvedSelection);
         try {
           const parsedWarnings = JSON.parse(latest.warnings_json) as Warning[];
           setWarnings(Array.isArray(parsedWarnings) ? parsedWarnings : []);
         } catch {
           setWarnings([]);
         }
+        const resolvedTemplateId = latest.template_id || selectedTemplateId || null;
         if (latest.template_id) {
           setSelectedTemplateId(latest.template_id);
         }
@@ -281,22 +295,55 @@ export function CreateScreen({
         const resolvedStep = targetStep ?? 3;
         setStep(resolvedStep);
         if (resolvedStep === 3) {
+          const seq = ++previewSeqRef.current;
           setIsRenderingPreview(true);
+          setPreviewError(null);
           try {
             const pages = await api.renderArtifactPreview(latest.id);
-            setPreviewPngs(pages);
+            if (previewSeqRef.current !== seq) return;
+            if (pages.length > 0) {
+              setPreviewPngs(pages);
+              setPreviewPageCount(pages.length);
+              setStep2ExactPageCount(pages.length);
+              setStep2PageCheckStale(false);
+            } else {
+              // Fallback to live Typst selection render so Step 3 always gets
+              // paginated PNGs (in Tauri) and accurate page_count + warnings.
+              await renderPreviewForTemplate(
+                resolvedTemplateId,
+                resolvedSelection
+              );
+            }
           } catch {
-            setPreviewPngs([]);
+            if (previewSeqRef.current !== seq) return;
+            await renderPreviewForTemplate(
+              resolvedTemplateId,
+              resolvedSelection
+            );
           } finally {
-            setIsRenderingPreview(false);
+            if (previewSeqRef.current === seq) {
+              setIsRenderingPreview(false);
+            }
           }
         }
       } else {
-        setSelection(buildDefaultSelection(vault, app.company, app.role));
+        const fallbackSelection = buildDefaultSelection(
+          vault,
+          app.company,
+          app.role
+        );
+        setSelection(fallbackSelection);
         setWarnings([]);
         setActiveArtifactId(null);
         setDraftDirty(true);
-        setStep(targetStep ?? 2);
+        const resolvedStep = targetStep ?? 2;
+        setStep(resolvedStep);
+        if (resolvedStep === 3) {
+          await renderPreviewForTemplate(
+            selectedTemplateId || null,
+            fallbackSelection
+          );
+        }
       }
       toast.success(`Loaded ${app.company} — ${app.role}`);
     } catch (err) {
@@ -318,6 +365,11 @@ export function CreateScreen({
     setWarnings([]);
     setFinalisedFilename(null);
     setPreviewPngs([]);
+    setPreviewPageCount(null);
+    setPreviewError(null);
+    setStep2ExactPageCount(null);
+    setStep2PageCheckStale(false);
+    setApproxStep2Pages(1);
     setSelection(buildDefaultSelection(vault, "", ""));
     setStep(1);
   }
@@ -429,6 +481,11 @@ export function CreateScreen({
       setActiveArtifactId(null);
       setDraftDirty(true);
       setFinalisedFilename(null);
+      setPreviewPngs([]);
+      setPreviewPageCount(null);
+      setPreviewError(null);
+      setStep2ExactPageCount(null);
+      setStep2PageCheckStale(false);
       setStep(2);
       toast.success(`Prepared content draft with ${result.runner_name}`);
     } catch (err) {
@@ -446,6 +503,10 @@ export function CreateScreen({
   function updateSelection(updater: (prev: Selection) => Selection) {
     setDraftDirty(true);
     setFinalisedFilename(null);
+    setPreviewPngs([]);
+    setPreviewPageCount(null);
+    setPreviewError(null);
+    setStep2PageCheckStale(true);
     setSelection(updater);
   }
 
@@ -597,6 +658,10 @@ export function CreateScreen({
       if (tweakSeqRef.current !== seq) return;
       setSelection(result.selection);
       setDraftDirty(true);
+      setPreviewPngs([]);
+      setPreviewPageCount(null);
+      setPreviewError(null);
+      setStep2PageCheckStale(true);
       setWarnings(result.warnings ?? []);
       setTweakPrompt("");
       toast.success(`Adjusted selection via ${result.runner_name}`);
@@ -612,24 +677,114 @@ export function CreateScreen({
     }
   }
 
-  async function renderPreviewForTemplate(templateId: string | null) {
+  async function renderPreviewForTemplate(
+    templateId: string | null,
+    selectionOverride?: Selection
+  ) {
+    const seq = ++previewSeqRef.current;
     setIsRenderingPreview(true);
+    setPreviewError(null);
     try {
-      const result = await api.previewSelection(selection, templateId);
+      const result = await api.previewSelection(
+        selectionOverride ?? selection,
+        templateId
+      );
+      if (previewSeqRef.current !== seq) return false;
+      const resolvedCount =
+        result.page_previews.length > 0
+          ? result.page_previews.length
+          : result.page_count;
       setPreviewPngs(result.page_previews);
+      setPreviewPageCount(resolvedCount);
+      setStep2ExactPageCount(resolvedCount);
+      setStep2PageCheckStale(false);
       setWarnings(result.warnings ?? []);
       return true;
     } catch (err) {
-      toast.error(
-        err instanceof Error ? err.message : "Failed to render CV preview"
-      );
+      if (previewSeqRef.current !== seq) return false;
+      const message =
+        err instanceof Error ? err.message : "Failed to render CV preview";
+      setPreviewPngs([]);
+      setPreviewError(message);
+      toast.error(message);
       return false;
     } finally {
-      setIsRenderingPreview(false);
+      if (previewSeqRef.current === seq) {
+        setIsRenderingPreview(false);
+      }
     }
   }
 
+  async function handleCheckStep2ExactPages(silent = false) {
+    const seq = ++step2CheckSeqRef.current;
+    setIsCheckingStep2Pages(true);
+    try {
+      const result = await api.previewSelection(
+        selection,
+        selectedTemplateId || null
+      );
+      if (step2CheckSeqRef.current !== seq) return;
+      const exactCount =
+        result.page_previews.length > 0
+          ? result.page_previews.length
+          : result.page_count;
+      setStep2ExactPageCount(exactCount);
+      setStep2PageCheckStale(false);
+      setWarnings(result.warnings ?? []);
+      if (!silent) {
+        const target = activeTemplate?.page_target ?? 1;
+        if (exactCount > target) {
+          toast.warning(
+            `Typst PDF is ${exactCount} pages (target: ${target}p — overflows by ${exactCount - target} page${exactCount - target === 1 ? "" : "s"})`
+          );
+        } else {
+          toast.success(
+            `Typst PDF fits on ${exactCount} page${exactCount === 1 ? "" : "s"} (target: ${target}p)`
+          );
+        }
+      }
+    } catch (err) {
+      if (step2CheckSeqRef.current !== seq) return;
+      if (!silent) {
+        toast.error(
+          err instanceof Error
+            ? err.message
+            : "Could not check exact PDF page count"
+        );
+      }
+    } finally {
+      if (step2CheckSeqRef.current === seq) {
+        setIsCheckingStep2Pages(false);
+      }
+    }
+  }
+
+  // Debounced exact Typst page-count check in Step 2 (Tauri desktop mode)
+  useEffect(() => {
+    if (subview !== "kit" || step !== 2 || !isTauri()) return;
+    const timer = window.setTimeout(() => {
+      void handleCheckStep2ExactPages(true);
+    }, 650);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subview, step, selection, selectedTemplateId]);
+
+  // Ensure Step 3 always triggers a real Typst preview render on entry / template change
+  useEffect(() => {
+    if (subview !== "kit" || step !== 3) return;
+    if (isRenderingPreview || previewError) return;
+    const needsRender =
+      previewPageCount === null || (isTauri() && previewPngs.length === 0);
+    if (needsRender) {
+      void renderPreviewForTemplate(selectedTemplateId || null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subview, step, selectedTemplateId, previewPageCount, previewPngs.length]);
+
   async function handleApproveAndPreview() {
+    setPreviewPngs([]);
+    setPreviewPageCount(null);
+    setPreviewError(null);
     setStep(3);
     await renderPreviewForTemplate(selectedTemplateId || null);
   }
@@ -638,6 +793,9 @@ export function CreateScreen({
     setSelectedTemplateId(nextTemplateId);
     setDraftDirty(true);
     setFinalisedFilename(null);
+    setPreviewPngs([]);
+    setPreviewPageCount(null);
+    setPreviewError(null);
     const ok = await renderPreviewForTemplate(nextTemplateId);
     if (ok) {
       toast.success("Re-rendered preview with selected template");
@@ -733,6 +891,9 @@ export function CreateScreen({
       setLocalTemplates((prev) =>
         prev.map((t) => (t.id === updated.id ? updated : t))
       );
+      setPreviewPngs([]);
+      setPreviewPageCount(null);
+      setStep2PageCheckStale(true);
       await onTemplatesRefresh?.();
       toast.success(`Saved template "${updated.name}"`);
     } catch (err) {
@@ -785,6 +946,31 @@ export function CreateScreen({
     const body = encodeURIComponent(selection.email.body);
     return `mailto:?subject=${subject}&body=${body}`;
   }, [selection.email.subject, selection.email.body]);
+
+  const pageTarget = activeTemplate?.page_target ?? 1;
+  const step3PageCount =
+    previewPngs.length > 0
+      ? previewPngs.length
+      : (previewPageCount ?? approxStep2Pages);
+  const step3OverflowPages = Math.max(0, step3PageCount - pageTarget);
+  const step2DisplayPageCount = step2ExactPageCount ?? approxStep2Pages;
+  const step2OverflowPages = Math.max(0, step2DisplayPageCount - pageTarget);
+
+  const effectiveWarnings = useMemo(() => {
+    const hasOverflowWarning = warnings.some(
+      (w) => w.code === "OVER_PAGE_TARGET"
+    );
+    if (step3OverflowPages > 0 && !hasOverflowWarning) {
+      return [
+        ...warnings,
+        {
+          code: "OVER_PAGE_TARGET",
+          message: `Rendered CV has ${step3PageCount} pages, exceeding the ${pageTarget}-page template target by ${step3OverflowPages} page${step3OverflowPages === 1 ? "" : "s"}. Trim highlights in Step 2 or switch to a 2-page template.`,
+        },
+      ];
+    }
+    return warnings;
+  }, [warnings, step3OverflowPages, step3PageCount, pageTarget]);
 
   // -------------------------------------------------------------------------
   // Templates Inline Subview
@@ -1715,20 +1901,89 @@ export function CreateScreen({
           {/* Right Sticky Supporting Pane: Live Mini CV Preview */}
           <Card className="lg:sticky lg:top-4">
             <CardHeader className="pb-2">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <CardTitle>Live Mini CV Preview</CardTitle>
-                <Badge variant="secondary">Live</Badge>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {isCheckingStep2Pages ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-secondary px-2.5 py-0.5 font-mono text-[10.5px] font-medium text-muted-foreground">
+                      <Loader2 className="size-3 animate-spin" />
+                      Checking PDF…
+                    </span>
+                  ) : step2ExactPageCount !== null ? (
+                    <span
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10.5px] font-semibold",
+                        step2ExactPageCount > pageTarget
+                          ? "border-[var(--warning-border)] bg-[var(--warning-bg)] text-[var(--warning-text)]"
+                          : "border-[var(--success-border)] bg-[var(--success-bg)] text-[var(--success-text)]"
+                      )}
+                    >
+                      {step2ExactPageCount > pageTarget ? (
+                        <AlertTriangle className="size-3 shrink-0" />
+                      ) : (
+                        <CheckCircle2 className="size-3 shrink-0" />
+                      )}
+                      {step2ExactPageCount} page
+                      {step2ExactPageCount === 1 ? "" : "s"} · Typst
+                      {step2PageCheckStale ? " (edited)" : ""}
+                    </span>
+                  ) : (
+                    <span
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[10.5px] font-medium",
+                        approxStep2Pages > pageTarget
+                          ? "border-[var(--warning-border)] bg-[var(--warning-bg)] text-[var(--warning-text)]"
+                          : "border-border bg-secondary text-muted-foreground"
+                      )}
+                    >
+                      ~{approxStep2Pages} page
+                      {approxStep2Pages === 1 ? "" : "s"} (approx.)
+                    </span>
+                  )}
+                </div>
               </div>
-              <CardDescription>
-                Updates immediately as you edit summary, bullets, and skills.
-              </CardDescription>
+              <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+                <CardDescription>
+                  Instant layout approximation; verify exact Typst PDF breaks anytime.
+                </CardDescription>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7 px-2.5 text-[11px]"
+                  disabled={isCheckingStep2Pages}
+                  onClick={() => void handleCheckStep2ExactPages(false)}
+                >
+                  {isCheckingStep2Pages ? (
+                    <Loader2 className="size-3 animate-spin" />
+                  ) : (
+                    <RefreshCw className="size-3" />
+                  )}
+                  Check exact PDF pages
+                </Button>
+              </div>
             </CardHeader>
-            <CardContent>
+            <CardContent className="flex flex-col gap-3">
+              {step2OverflowPages > 0 && (
+                <div className="flex items-start gap-2 rounded-md border border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 text-xs text-[var(--warning-text)]">
+                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                  <span>
+                    {step2ExactPageCount !== null
+                      ? `Exact Typst PDF is ${step2ExactPageCount} pages`
+                      : `Preview is ~${approxStep2Pages} pages`}{" "}
+                    (target: {pageTarget}p — overflows by {step2OverflowPages}{" "}
+                    page{step2OverflowPages === 1 ? "" : "s"}). Trim bullets or
+                    switch templates in Step 3.
+                  </span>
+                </div>
+              )}
               <MiniCvPaper
                 vault={vault}
                 selection={selection}
                 template={activeTemplate}
                 compact
+                showPageBreaks
+                onApproxPageCountChange={setApproxStep2Pages}
               />
             </CardContent>
           </Card>
@@ -1740,64 +1995,193 @@ export function CreateScreen({
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,55%)_minmax(0,45%)] items-start">
           {/* Left Pane: Template selector + Rendered CV Paper Preview */}
           <Card>
-            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
-              <div>
-                <CardTitle>Rendered CV Preview</CardTitle>
-                <CardDescription>
-                  Switch templates to re-render immediately before finalising.
-                </CardDescription>
-              </div>
-              <div className="flex items-center gap-2">
-                <Label
-                  htmlFor="step3-template"
-                  className="text-xs text-muted-foreground"
-                >
-                  Template
-                </Label>
-                <Select
-                  value={selectedTemplateId}
-                  disabled={isRenderingPreview}
-                  onValueChange={(id) => void handleSwitchStep3Template(id)}
-                >
-                  <SelectTrigger
-                    id="step3-template"
-                    className="h-8 w-[190px] text-xs"
+            <CardHeader className="flex flex-col gap-3">
+              <div className="flex flex-row flex-wrap items-start justify-between gap-3">
+                <div>
+                  <CardTitle>Rendered CV Preview</CardTitle>
+                  <CardDescription>
+                    Switch templates to re-render immediately before finalising.
+                  </CardDescription>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Label
+                    htmlFor="step3-template"
+                    className="text-xs text-muted-foreground"
                   >
-                    <SelectValue placeholder="Choose template" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {localTemplates.map((tpl) => (
-                      <SelectItem key={tpl.id} value={tpl.id}>
-                        {tpl.name} ({tpl.page_target}p)
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                    Template
+                  </Label>
+                  <Select
+                    value={selectedTemplateId}
+                    disabled={isRenderingPreview}
+                    onValueChange={(id) => void handleSwitchStep3Template(id)}
+                  >
+                    <SelectTrigger
+                      id="step3-template"
+                      className="h-8 w-[190px] text-xs"
+                    >
+                      <SelectValue placeholder="Choose template" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {localTemplates.map((tpl) => (
+                        <SelectItem key={tpl.id} value={tpl.id}>
+                          {tpl.name} ({tpl.page_target}p)
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+
+              {/* Prominent Page Count Pill Toolbar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/80 bg-secondary/55 px-3 py-2">
+                {isRenderingPreview ? (
+                  <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium text-muted-foreground">
+                    <Loader2 className="size-3.5 animate-spin" />
+                    Compiling Typst PDF pages…
+                  </span>
+                ) : step3OverflowPages > 0 ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--warning-border)] bg-[var(--warning-bg)] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--warning-text)]">
+                    <AlertTriangle className="size-3.5 shrink-0" />
+                    {step3PageCount} pages (target: {pageTarget} — overflows by{" "}
+                    {step3OverflowPages} page
+                    {step3OverflowPages === 1 ? "" : "s"})
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--success-border)] bg-[var(--success-bg)] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--success-text)]">
+                    <CheckCircle2 className="size-3.5 shrink-0" />
+                    {step3PageCount} page{step3PageCount === 1 ? "" : "s"}{" "}
+                    (target: {pageTarget})
+                  </span>
+                )}
+
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+                  disabled={isRenderingPreview}
+                  onClick={() =>
+                    void renderPreviewForTemplate(selectedTemplateId || null)
+                  }
+                >
+                  <RefreshCw
+                    className={cn(
+                      "size-3",
+                      isRenderingPreview && "animate-spin"
+                    )}
+                  />
+                  Re-render
+                </Button>
               </div>
             </CardHeader>
             <CardContent>
               {isRenderingPreview ? (
-                <div className="flex min-h-[360px] flex-col items-center justify-center gap-2 rounded-md border border-border bg-secondary/40 text-xs text-muted-foreground">
-                  <Loader2 className="size-5 animate-spin" />
-                  <span>Rendering Typst preview…</span>
+                <div className="rounded-lg border border-border/80 bg-[var(--paper-elevated)]/65 p-4 sm:p-5">
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-0.5 font-mono text-[10.5px] font-medium text-muted-foreground">
+                      <Loader2 className="size-3 animate-spin" />
+                      Rendering Typst sheets…
+                    </span>
+                  </div>
+                  <div className="flex aspect-[210/297] max-h-[540px] w-full flex-col gap-4 rounded-sm border border-[var(--border-strong)] bg-[var(--paper-soft)] p-7 shadow-[0_10px_28px_rgba(48,47,44,0.10),0_2px_6px_rgba(48,47,44,0.05)]">
+                    <div className="h-5 w-2/5 animate-pulse rounded bg-muted" />
+                    <div className="h-3 w-3/5 animate-pulse rounded bg-muted/80" />
+                    <Separator />
+                    <div className="space-y-2.5">
+                      <div className="h-3 w-full animate-pulse rounded bg-muted/75" />
+                      <div className="h-3 w-11/12 animate-pulse rounded bg-muted/75" />
+                      <div className="h-3 w-4/5 animate-pulse rounded bg-muted/75" />
+                    </div>
+                    <div className="mt-2 space-y-2.5">
+                      <div className="h-3.5 w-1/3 animate-pulse rounded bg-muted" />
+                      <div className="h-3 w-full animate-pulse rounded bg-muted/70" />
+                      <div className="h-3 w-10/12 animate-pulse rounded bg-muted/70" />
+                      <div className="h-3 w-11/12 animate-pulse rounded bg-muted/70" />
+                    </div>
+                  </div>
                 </div>
               ) : previewPngs.length > 0 ? (
-                <div className="flex flex-col gap-4">
-                  {previewPngs.map((src, idx) => (
-                    <img
-                      key={idx}
-                      src={src}
-                      alt={`Rendered CV page ${idx + 1}`}
-                      className="w-full rounded-md border border-border shadow-sm"
-                    />
-                  ))}
+                <div className="flex flex-col gap-6 rounded-lg border border-border/80 bg-[var(--paper-elevated)]/65 p-4 sm:p-5">
+                  {previewPngs.map((src, idx) => {
+                    const pageNum = idx + 1;
+                    const isOverflowSheet = pageNum > pageTarget;
+                    return (
+                      <figure key={idx} className="flex flex-col gap-2">
+                        <figcaption className="flex items-center justify-between gap-2 px-0.5">
+                          <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-0.5 font-mono text-[11px] font-semibold text-foreground shadow-xs">
+                            Page {pageNum} of {previewPngs.length}
+                          </span>
+                          {isOverflowSheet ? (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--warning-border)] bg-[var(--warning-bg)] px-2.5 py-0.5 font-mono text-[10.5px] font-semibold text-[var(--warning-text)]">
+                              <AlertTriangle className="size-3 shrink-0" />
+                              Exceeds {pageTarget}-page target
+                            </span>
+                          ) : (
+                            <span className="font-mono text-[10.5px] text-muted-foreground">
+                              Typst PDF sheet
+                            </span>
+                          )}
+                        </figcaption>
+                        <div
+                          className={cn(
+                            "overflow-hidden rounded-sm border bg-[var(--paper-soft)] shadow-[0_10px_28px_rgba(48,47,44,0.12),0_2px_6px_rgba(48,47,44,0.06)]",
+                            isOverflowSheet
+                              ? "border-[var(--warning-border)]"
+                              : "border-[var(--border-strong)]"
+                          )}
+                        >
+                          <img
+                            src={src}
+                            alt={`Rendered CV — Page ${pageNum} of ${previewPngs.length}`}
+                            className="block h-auto w-full"
+                          />
+                        </div>
+                      </figure>
+                    );
+                  })}
                 </div>
               ) : (
-                <MiniCvPaper
-                  vault={vault}
-                  selection={selection}
-                  template={activeTemplate}
-                />
+                <div className="flex flex-col gap-3">
+                  {previewError ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3.5 py-2.5 text-xs text-[var(--danger-text)]">
+                      <div className="flex items-start gap-2">
+                        <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                        <span>Typst render failed: {previewError}</span>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 px-2.5 text-xs"
+                        onClick={() =>
+                          void renderPreviewForTemplate(
+                            selectedTemplateId || null
+                          )
+                        }
+                      >
+                        <RefreshCw className="size-3" />
+                        Retry
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-secondary/60 px-3 py-2 text-xs text-muted-foreground">
+                      <span>
+                        Showing approximate HTML sheet (exact Typst PNG sheets
+                        render in desktop mode).
+                      </span>
+                      <span className="shrink-0 font-mono text-[10.5px] font-semibold">
+                        ~{approxStep2Pages}p
+                      </span>
+                    </div>
+                  )}
+                  <MiniCvPaper
+                    vault={vault}
+                    selection={selection}
+                    template={activeTemplate}
+                    showPageBreaks
+                    onApproxPageCountChange={setApproxStep2Pages}
+                  />
+                </div>
               )}
             </CardContent>
           </Card>
@@ -1809,16 +2193,18 @@ export function CreateScreen({
                 <div className="flex items-center justify-between">
                   <CardTitle>Checks &amp; Warnings</CardTitle>
                   <Badge
-                    variant={warnings.length === 0 ? "accent" : "secondary"}
+                    variant={
+                      effectiveWarnings.length === 0 ? "accent" : "secondary"
+                    }
                   >
-                    {warnings.length === 0
+                    {effectiveWarnings.length === 0
                       ? "All clear"
-                      : `${warnings.length} notice${warnings.length === 1 ? "" : "s"}`}
+                      : `${effectiveWarnings.length} notice${effectiveWarnings.length === 1 ? "" : "s"}`}
                   </Badge>
                 </div>
               </CardHeader>
               <CardContent>
-                {warnings.length === 0 ? (
+                {effectiveWarnings.length === 0 ? (
                   <div className="flex items-center gap-2.5 rounded-md border border-[var(--success-border)] bg-[var(--success-bg)] px-3.5 py-2.5 text-xs text-[var(--success-text)]">
                     <CheckCircle2 className="size-4 shrink-0" />
                     <span>
@@ -1827,7 +2213,7 @@ export function CreateScreen({
                   </div>
                 ) : (
                   <div className="flex flex-col gap-2">
-                    {warnings.map((w, idx) => (
+                    {effectiveWarnings.map((w, idx) => (
                       <div
                         key={`${w.code}-${idx}`}
                         className="flex items-start gap-2.5 rounded-md border border-[var(--warning-border)] bg-[var(--warning-bg)] px-3.5 py-2.5 text-xs text-[var(--warning-text)]"
